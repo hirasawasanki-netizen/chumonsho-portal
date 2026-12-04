@@ -344,6 +344,46 @@ function archiveRow_(sheet, row) {
   invalidatePortalCache_();
 }
 
+// 注文台帳の空き行（型式が空の行）へ「下書き」として1件入れる。入れた行番号を返す。
+// フォーム（onFormSubmit）とポータルの新規注文で共通で使う。メールは送らない
+// （フォーム側は onFormSubmit が別に送る。ポータルからの追加はシートに直接書くのと同じで送らない）。
+// 空き行がない・型式がないときは 0 を返す。
+function insertDraft_(f) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sheet = ss.getSheetByName(SHEET_ORDER);
+  if (!sheet) return 0;
+  const model = String((f && f.model) || '').trim();
+  if (!model) return 0;
+  // 空き行を探す（型式が空の行）
+  let row = 0;
+  const models = sheet.getRange(3, COL_MODEL, 498, 1).getValues();
+  for (let i = 0; i < models.length; i++) {
+    if (!String(models[i][0] || '').trim()) { row = i + 3; break; }
+  }
+  if (!row) return 0;
+  const qty = parseFloat(String((f && f.qty) || '').replace(/,/g, ''));
+  sheet.getRange(row, COL_ORDER_DATE).setValue(new Date());
+  sheet.getRange(row, COL_NAME).setValue(String((f && f.name) || '').trim());
+  sheet.getRange(row, COL_MODEL).setValue(model);
+  sheet.getRange(row, COL_MAKER).setValue(String((f && f.maker) || '').trim());
+  sheet.getRange(row, 6).setValue(isNaN(qty) ? String((f && f.qty) || '') : qty); // F 数量
+  sheet.getRange(row, COL_UNIT).setValue(String((f && f.unit) || '').trim());
+  sheet.getRange(row, COL_ORDERER).setValue(String((f && f.orderer) || '').trim());
+  sheet.getRange(row, COL_REMARK).setValue(String((f && f.remark) || '').trim());
+  sheet.getRange(row, COL_STATUS).setValue('下書き');
+  // 数式の列がまだない行（空き行）は、上の行からコピーする
+  if (!sheet.getRange(row, 1).getFormula()) copyFormulas_(sheet, row);
+  // 名称・メーカー・単位が空なら、型式マスタの履歴から自動で入れる
+  const hist = lookupModel_(model);
+  if (hist) {
+    if (!sheet.getRange(row, COL_NAME).getValue()) sheet.getRange(row, COL_NAME).setValue(hist.name);
+    if (!sheet.getRange(row, COL_MAKER).getValue()) sheet.getRange(row, COL_MAKER).setValue(hist.maker);
+    if (!sheet.getRange(row, COL_UNIT).getValue()) sheet.getRange(row, COL_UNIT).setValue(hist.unit);
+  }
+  invalidatePortalCache_();
+  return row;
+}
+
 // Googleフォーム「注文フォーム（承認付き）」の回答を、注文台帳へ入れる。
 // フォーム送信時に自動で呼ばれる（linkForm_() でトリガーを作る）。
 // 注文台帳の空き行（型式が空の行）へ「下書き」として入れる。
@@ -357,35 +397,13 @@ function onFormSubmit(e) {
   let model = one('型式');
   if (model.indexOf('その他') === 0) model = one('一覧にない型式');
   if (!model) return;
+  const row = insertDraft_({
+    name: one('名称'), model: model, maker: one('メーカー'), qty: one('数量'),
+    unit: one('単位'), orderer: one('発注者'), remark: one('備考（用途・製番）')
+  });
+  if (!row) return;
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const sheet = ss.getSheetByName(SHEET_ORDER);
-  if (!sheet) return;
-  // 空き行を探す（型式が空の行）
-  let row = 0;
-  const models = sheet.getRange(3, COL_MODEL, 498, 1).getValues();
-  for (let i = 0; i < models.length; i++) {
-    if (!String(models[i][0] || '').trim()) { row = i + 3; break; }
-  }
-  if (!row) return;
-  const qty = parseFloat(one('数量').replace(/,/g, ''));
-  sheet.getRange(row, COL_ORDER_DATE).setValue(new Date());
-  sheet.getRange(row, COL_NAME).setValue(one('名称'));
-  sheet.getRange(row, COL_MODEL).setValue(model);
-  sheet.getRange(row, COL_MAKER).setValue(one('メーカー'));
-  sheet.getRange(row, 6).setValue(isNaN(qty) ? one('数量') : qty); // F 数量
-  sheet.getRange(row, COL_UNIT).setValue(one('単位'));
-  sheet.getRange(row, COL_ORDERER).setValue(one('発注者'));
-  sheet.getRange(row, COL_REMARK).setValue(one('備考（用途・製番）'));
-  sheet.getRange(row, COL_STATUS).setValue('下書き');
-  // 数式の列がまだない行（空き行）は、上の行からコピーする
-  if (!sheet.getRange(row, 1).getFormula()) copyFormulas_(sheet, row);
-  // 名称・メーカー・単位が空なら、型式マスタの履歴から自動で入れる
-  const hist = lookupModel_(model);
-  if (hist) {
-    if (!sheet.getRange(row, COL_NAME).getValue()) sheet.getRange(row, COL_NAME).setValue(hist.name);
-    if (!sheet.getRange(row, COL_MAKER).getValue()) sheet.getRange(row, COL_MAKER).setValue(hist.maker);
-    if (!sheet.getRange(row, COL_UNIT).getValue()) sheet.getRange(row, COL_UNIT).setValue(hist.unit);
-  }
   // 資材に新しい注文が入ったことを知らせる
   try {
     MailApp.sendEmail(CONFIG.SHIZAI_EMAIL,
@@ -404,8 +422,6 @@ function onFormSubmit(e) {
   } catch (err) {
     Logger.log('メール送信に失敗しました: ' + err);
   }
-  // フォームからの注文が入ったので、ポータルの一覧キャッシュを消す
-  invalidatePortalCache_();
 }
 
 // フォームと注文台帳をつなぐ（1回だけ実行する）。
@@ -488,8 +504,8 @@ function revert_(e, oldValue, message) {
 // [アクセスできるユーザー：全員] > [デプロイ]。表示されるURLを配る。
 // Code.gs を変えたら、デプロイの管理から新しいバージョンで再デプロイする。
 // 注意：URLを知っている人はだれでも下書きを変えられます。URLは社内だけで共有する。
-// ここでできるのは下書きの修正と「下書き→承認待ち」「承認待ち→下書き」だけ。
-// 承認済み・発注済み・入荷済みの操作はスプレッドシートで行う。
+// ここでできるのは下書きの修正・新規追加と「下書き→承認待ち」「承認待ち→下書き」、
+// 入荷済みリストの行削除。承認済み・発注済み・入荷済みの操作はスプレッドシートで行う。
 // GitHub Pages 版（github-pages/index.html）も同じ一覧・書き込みを JSON API 経由で使う。
 // 画面は GitHub Pages に置き、API_URL にこのウェブアプリの URL を入れる。
 
@@ -510,22 +526,33 @@ function doGet(e) {
 }
 
 // GitHub Pages 版ポータルからの書き込み用（フォーム POST を受ける）。
-// action: 'update' | 'submit' | 'withdraw'、row: 行番号、
-// payload: update のときだけ JSON 文字列 {name,model,maker,qty,unit,orderer,remark}
+// action: 'update' | 'submit' | 'withdraw' | 'addDraft' | 'deleteArrived'、
+// row: 行番号（addDraft は不要）、
+// payload: update / addDraft のときだけ JSON 文字列 {name,model,maker,qty,unit,orderer,remark}
 function doPost(e) {
   var p = (e && e.parameter) || {};
-  var row = parseInt(p.row, 10);
   var res = { ok: false, error: '不正な要求です。' };
   try {
-    if (!row || row < 3) throw new Error('行番号が不正です。');
-    if (p.action === 'update') {
-      res = webUpdateDraft(row, JSON.parse(p.payload || '{}'));
-    } else if (p.action === 'submit') {
-      res = webSubmitDraft(row);
-    } else if (p.action === 'withdraw') {
-      res = webWithdraw(row);
+    if (p.action === 'addDraft') {
+      var f = JSON.parse(p.payload || '{}');
+      if (!f.model || !String(f.model).trim()) throw new Error('型式を入れてください。');
+      var newRow = insertDraft_(f);
+      if (!newRow) throw new Error('空き行がありません。');
+      res = { ok: true, row: newRow };
     } else {
-      throw new Error('action が不正です。');
+      var row = parseInt(p.row, 10);
+      if (!row || row < 3) throw new Error('行番号が不正です。');
+      if (p.action === 'update') {
+        res = webUpdateDraft(row, JSON.parse(p.payload || '{}'));
+      } else if (p.action === 'submit') {
+        res = webSubmitDraft(row);
+      } else if (p.action === 'withdraw') {
+        res = webWithdraw(row);
+      } else if (p.action === 'deleteArrived') {
+        res = deleteArrivedRow_(row);
+      } else {
+        throw new Error('action が不正です。');
+      }
     }
   } catch (err) {
     res = { ok: false, error: String(err) };
@@ -685,6 +712,38 @@ function webWithdraw(row) {
   }
 }
 
+// ポータルから新しい下書きを1件追加する（メールは送らない。シートに直接書くのと同じ）。
+function webAddDraft(f) {
+  try {
+    if (!f || !String(f.model || '').trim()) return { ok: false, error: '型式を入れてください。' };
+    const row = insertDraft_(f);
+    if (!row) return { ok: false, error: '空き行がありません。' };
+    return { ok: true, row: row };
+  } catch (err) {
+    return { ok: false, error: String(err) };
+  }
+}
+
+// 入荷済みリストの指定行を削除する（ポータルから）。行がデータ範囲外なら失敗を返す。
+function deleteArrivedRow_(row) {
+  try {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const arr = ss.getSheetByName(SHEET_ARRIVED);
+    if (!arr) return { ok: false, error: '入荷済みリストがありません。' };
+    if (!row || row < 3 || row > arr.getLastRow()) return { ok: false, error: '削除する行が見つかりません。' };
+    arr.deleteRow(row);
+    invalidatePortalCache_();
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: String(err) };
+  }
+}
+
+// ポータルから入荷済みリストの行を削除する
+function webDeleteArrived(row) {
+  return deleteArrivedRow_(row);
+}
+
 const WEB_HTML = `<!DOCTYPE html>
 <html lang="ja">
 <head>
@@ -713,7 +772,7 @@ button{font-size:14px;padding:6px 12px;margin:2px}
 <p class="note">注文の確認と下書きの修正ができます。型式は文字を入れると候補が出ます。承認・発注・入荷の操作はスプレッドシートで行います。URLを知っている人はだれでも下書きを変えられます。社内だけで共有してください。</p>
 <p><button onclick="loadLists()">更新</button> <span id="msg"></span></p>
 <p><button class="tab active" id="tabbtn-drafts" onclick="showTab('drafts')">下書き</button><button class="tab" id="tabbtn-ordered" onclick="showTab('ordered')">注文済み</button><button class="tab" id="tabbtn-arrived" onclick="showTab('arrived')">入荷済み</button></p>
-<div class="tabpage active" id="tab-drafts"><h2>下書き（修正できます）</h2><div id="drafts"></div></div>
+<div class="tabpage active" id="tab-drafts"><h2>下書き（修正できます）</h2><p><button onclick="addDraftRow()">＋ 新規注文</button></p><div id="drafts"></div></div>
 <div class="tabpage" id="tab-ordered"><h2>注文済み（承認待ち・承認済み・発注済み）</h2><div id="ordered"></div></div>
 <div class="tabpage" id="tab-arrived"><h2>入荷済み</h2><div id="arrived"></div></div>
 <datalist id="models"></datalist>
@@ -752,10 +811,15 @@ function ordererOptions(cur){
   data.orderers.forEach(function(o){ h += '<option value="' + esc(o) + '"' + (o===cur?' selected':'') + '>' + esc(o) + '</option>'; });
   return h;
 }
+var newDraftOpen = false;
+function draftTableHead(){
+  return '<table><colgroup><col style="width:90px"><col style="width:170px"><col style="width:130px"><col style="width:110px"><col style="width:70px"><col style="width:70px"><col style="width:95px"><col style="width:260px"><col style="width:90px"><col style="width:110px"></colgroup><tr><th>注文No.</th><th>型式</th><th>名称</th><th>メーカー</th><th>数量</th><th>単位</th><th>発注者</th><th>備考</th><th>整合性</th><th></th></tr>';
+}
 function renderDrafts(){
+  newDraftOpen = false;
   var el = document.getElementById('drafts');
   if(!data.drafts.length){ el.innerHTML = '<p class="note">下書きはありません。</p>'; return; }
-  var h = '<table><colgroup><col style="width:90px"><col style="width:170px"><col style="width:130px"><col style="width:110px"><col style="width:70px"><col style="width:70px"><col style="width:95px"><col style="width:260px"><col style="width:90px"><col style="width:110px"></colgroup><tr><th>注文No.</th><th>型式</th><th>名称</th><th>メーカー</th><th>数量</th><th>単位</th><th>発注者</th><th>備考</th><th>整合性</th><th></th></tr>';
+  var h = draftTableHead();
   data.drafts.forEach(function(r){
     h += '<tr><td>' + esc(r.no) + '</td>'
       + '<td><input list="models" data-row="' + r.row + '" data-f="model" value="' + esc(r.model) + '"></td>'
@@ -783,6 +847,46 @@ function saveDraft(row){
     if(r.ok){ setMsg('保存しました。','ok'); loadLists(); } else { setMsg(r.error,'err'); }
   }).withFailureHandler(function(e){ setMsg('保存に失敗しました：' + e.message,'err'); })
   .webUpdateDraft(row, readRow(row));
+}
+// 「＋ 新規注文」：下書き表の末尾に空の入力行を1行だけ出す。
+// 下書きが0件のときもここから入力できる。開いている行があれば増やさず型式欄に移る。
+function addDraftRow(){
+  if (newDraftOpen) {
+    var m = document.querySelector('[data-new="model"]');
+    if (m) m.focus();
+    return;
+  }
+  newDraftOpen = true;
+  var el = document.getElementById('drafts');
+  var table = el.querySelector('table');
+  if (!table) {
+    el.innerHTML = draftTableHead() + '</table>';
+    table = el.querySelector('table');
+  }
+  var tr = document.createElement('tr');
+  tr.innerHTML = '<td>（新規）</td>'
+    + '<td><input list="models" data-new="model"></td>'
+    + '<td><input data-new="name"></td>'
+    + '<td><input data-new="maker"></td>'
+    + '<td><input data-new="qty" style="width:70px"></td>'
+    + '<td><select data-new="unit">' + unitOptions('') + '</select></td>'
+    + '<td><select data-new="orderer">' + ordererOptions('') + '</select></td>'
+    + '<td><textarea rows="2" data-new="remark"></textarea></td>'
+    + '<td></td>'
+    + '<td><button onclick="saveNewDraft()">保存</button></td>';
+  table.appendChild(tr);
+  var inp = tr.querySelector('[data-new="model"]');
+  if (inp) inp.focus();
+}
+function saveNewDraft(){
+  var f = {};
+  document.querySelectorAll('[data-new]').forEach(function(el){ f[el.getAttribute('data-new')] = el.value; });
+  if (!String(f.model || '').trim()) { setMsg('型式を入れてください。','err'); return; }
+  setMsg('保存中…','');
+  google.script.run.withSuccessHandler(function(r){
+    if(r.ok){ newDraftOpen = false; setMsg('追加しました。','ok'); loadLists(); } else { setMsg(r.error,'err'); }
+  }).withFailureHandler(function(e){ setMsg('保存に失敗しました：' + e.message,'err'); })
+  .webAddDraft(f);
 }
 function submitDraft(row){
   if(!confirm('承認待ちにします。よろしいですか？')) return;
@@ -813,12 +917,20 @@ function renderOrdered(){
 function renderArrived(){
   var el = document.getElementById('arrived');
   if(!data.arrived.length){ el.innerHTML = '<p class="note">入荷済みはありません。</p>'; return; }
-  var h = '<table><tr><th>注文No.</th><th>型式</th><th>名称</th><th>メーカー</th><th>数量</th><th>単位</th><th>発注者</th><th>入荷日</th><th>備考</th></tr>';
+  var h = '<table><tr><th>注文No.</th><th>型式</th><th>名称</th><th>メーカー</th><th>数量</th><th>単位</th><th>発注者</th><th>入荷日</th><th>備考</th><th></th></tr>';
   data.arrived.forEach(function(r){
-    h += '<tr><td>' + esc(r.no) + '</td><td>' + esc(r.model) + '</td><td>' + esc(r.name) + '</td><td>' + esc(r.maker) + '</td><td>' + esc(r.qty) + '</td><td>' + esc(r.unit) + '</td><td>' + esc(r.orderer) + '</td><td>' + esc(r.arrivedDate) + '</td><td>' + esc(r.remark) + '</td></tr>';
+    h += '<tr><td>' + esc(r.no) + '</td><td>' + esc(r.model) + '</td><td>' + esc(r.name) + '</td><td>' + esc(r.maker) + '</td><td>' + esc(r.qty) + '</td><td>' + esc(r.unit) + '</td><td>' + esc(r.orderer) + '</td><td>' + esc(r.arrivedDate) + '</td><td>' + esc(r.remark) + '</td><td><button onclick="deleteArrived(' + r.row + ')">削除</button></td></tr>';
   });
   h += '</table>';
   el.innerHTML = h;
+}
+function deleteArrived(row){
+  if(!confirm('この入荷済みの注文を削除しますか？')) return;
+  setMsg('削除中…','');
+  google.script.run.withSuccessHandler(function(r){
+    if(r.ok){ setMsg('削除しました。','ok'); loadLists(); } else { setMsg(r.error,'err'); }
+  }).withFailureHandler(function(e){ setMsg('削除に失敗しました：' + e.message,'err'); })
+  .webDeleteArrived(row);
 }
 loadLists();
 </script>
