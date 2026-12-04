@@ -40,7 +40,7 @@
  *  ・Googleフォーム「注文フォーム（承認付き）」からも注文できます
  *    （アカウントなしで送信できます。回答は onFormSubmit で注文台帳の空き行へ
  *     「下書き」として入り、資材にメールで知らせます。
- *     フォームと注文台帳をつなぐには、linkForm_() を Apps Script で1回だけ実行します。
+ *     フォームと注文台帳をつなぐには、runLinkForm() を Apps Script で1回だけ実行します。
  *     フォームの型式は注文台帳と同じプルダウン（型式マスタの549件＋その他）。
  *     一覧にない型式は「一覧にない型式」の欄へ入れる。
  *     フォームのプルダウンは型式マスタと自動では連動しない（増えたら更新が必要））
@@ -420,6 +420,12 @@ function linkForm_() {
   }
   ScriptApp.newTrigger('onFormSubmit').forSpreadsheet(ss).onFormSubmit().create();
   SpreadsheetApp.getActiveSpreadsheet().toast('フォームと注文台帳をつなぎました。', '注文書', 8);
+}
+
+// エディタの実行ドロップダウンには末尾 _ の関数が出ないため、linkForm_ を実行するための窓口。
+// 1回だけ実行すればよい（実行後は残しておいて問題ない）。
+function runLinkForm() {
+  linkForm_();
 }
 
 // ステータス変更の通知メールを送る
