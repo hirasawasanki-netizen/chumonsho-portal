@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>注文書（承認付き）</title>
+<style>
+body{font-family:sans-serif;margin:16px;color:#222}
+h1{font-size:20px}h2{font-size:17px;margin-top:28px}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{border:1px solid #999;padding:6px;text-align:left;vertical-align:top}
+th{background:#eee}
+input,select{font-size:14px;padding:4px;width:100%;box-sizing:border-box}
+textarea{font-size:14px;padding:4px;width:100%;box-sizing:border-box;resize:vertical}
+button{font-size:14px;padding:6px 12px;margin:2px}
+.note{color:#555;font-size:13px}
+.err{color:#c00}.ok{color:#080}
+.tab{padding:8px 18px;margin:0 2px 0 0;border:1px solid #999;border-bottom:none;background:#eee;cursor:pointer}
+.tab.active{background:#fff;font-weight:bold}
+.tabpage{display:none}
+.tabpage.active{display:block}
+</style>
+</head>
+<body>
+<h1>注文書（承認付き）</h1>
+<p class="note">注文の確認と下書きの修正ができます。型式は文字を入れると候補が出ます。承認・発注・入荷の操作はスプレッドシートで行います。URLを知っている人はだれでも下書きを変えられます。社内だけで共有してください。</p>
+<p><button onclick="loadLists()">更新</button> <span id="msg"></span></p>
+<p><button class="tab active" id="tabbtn-drafts" onclick="showTab('drafts')">下書き</button><button class="tab" id="tabbtn-ordered" onclick="showTab('ordered')">注文済み</button><button class="tab" id="tabbtn-arrived" onclick="showTab('arrived')">入荷済み</button></p>
+<div class="tabpage active" id="tab-drafts"><h2>下書き（修正できます）</h2><div id="drafts"><p class="note">読み込み中…</p></div></div>
+<div class="tabpage" id="tab-ordered"><h2>注文済み（承認待ち・承認済み・発注済み）</h2><div id="ordered"><p class="note">読み込み中…</p></div></div>
+<div class="tabpage" id="tab-arrived"><h2>入荷済み</h2><div id="arrived"><p class="note">読み込み中…</p></div></div>
+<datalist id="models"></datalist>
+<form id="postForm" method="post" target="postFrame" style="display:none">
+<input type="hidden" name="action" id="pfAction">
+<input type="hidden" name="row" id="pfRow">
+<input type="hidden" name="payload" id="pfPayload">
+</form>
+<iframe name="postFrame" id="postFrame" style="display:none" onload="onPostFrameLoad()"></iframe>
+<script>
+const API_URL = 'https://script.google.com/macros/s/AKfycbyFGxaY3dfOkkylQLuE--QSLdW7uwncTEXCThhZG3CFuQbEUqXMXvIVItediBq71dSZgg/exec';
+var UNITS = ['個','袋','m','本','巻','枚','台','式','組','箱','kg','L','セット','その他'];
+var JSONP_CB = '__portalList';
+var LS_MODELS_KEY = 'portal_models_v1';
+var LS_COUNT_KEY = 'portal_models_count_v1';
+var data = null;
+var pendingWrite = null;
+var pendingVerify = null;
+var jsonpTimer = null;
+function esc(s){ s = '' + (s===null||s===undefined?'':s); return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+function setMsg(t, cls){ var m = document.getElementById('msg'); m.textContent = t; m.className = cls; }
+function showTab(name){
+  var pages = document.querySelectorAll('.tabpage');
+  pages.forEach(function(p){ p.classList.remove('active'); });
+  var btns = document.querySelectorAll('.tab');
+  btns.forEach(function(b){ b.classList.remove('active'); });
+  document.getElementById('tab-' + name).classList.add('active');
+  document.getElementById('tabbtn-' + name).classList.add('active');
+}
+function loadLists(){
+  setMsg('読み込み中…','');
+  window[JSONP_CB] = onPortalList;
+  var old = document.getElementById('jsonpScript');
+  if (old) old.parentNode.removeChild(old);
+  var s = document.createElement('script');
+  s.id = 'jsonpScript';
+  s.src = API_URL + '?action=list&callback=' + JSONP_CB + '&_=' + Date.now();
+  s.onerror = function(){
+    if (jsonpTimer) { clearTimeout(jsonpTimer); jsonpTimer = null; }
+    setMsg('読み込みに失敗しました。しばらくしてから「更新」を押してください。','err');
+  };
+  document.head.appendChild(s);
+  if (jsonpTimer) clearTimeout(jsonpTimer);
+  jsonpTimer = setTimeout(function(){
+    jsonpTimer = null;
+    setMsg('読み込みが遅れています。しばらくしてから「更新」を押してください。','err');
+  }, 20000);
+}
+function onPortalList(d){
+  if (jsonpTimer) { clearTimeout(jsonpTimer); jsonpTimer = null; }
+  data = d;
+  applyModelsCache(d);
+  renderAll();
+  if (pendingVerify) {
+    var p = pendingVerify; pendingVerify = null;
+    verifyWrite(p);
+  } else {
+    setMsg('','');
+  }
+}
+// 型式の候補（549件）は localStorage に置く。件数（modelsCount）が変わらなければ
+// 保存済みのものを使い、変わったときだけ一覧から取り直して保存し直す。
+function applyModelsCache(d){
+  try {
+    if (!d.models) d.models = [];
+    var cachedCount = localStorage.getItem(LS_COUNT_KEY);
+    if (cachedCount !== null && Number(cachedCount) === d.modelsCount && d.models.length) {
+      var cached = JSON.parse(localStorage.getItem(LS_MODELS_KEY) || '[]');
+      if (cached.length === d.modelsCount) { d.models = cached; return; }
+    }
+    if (d.models.length) {
+      localStorage.setItem(LS_MODELS_KEY, JSON.stringify(d.models));
+      localStorage.setItem(LS_COUNT_KEY, String(d.modelsCount));
+    }
+  } catch (err) { /* localStorage が使えなくてもページは動く */ }
+}
+function renderAll(){
+  var dl = document.getElementById('models');
+  dl.innerHTML = '';
+  data.models.forEach(function(m){ var o = document.createElement('option'); o.value = m; dl.appendChild(o); });
+  renderDrafts(); renderOrdered(); renderArrived();
+}
+function unitOptions(cur){
+  var h = '<option value=""></option>';
+  UNITS.forEach(function(u){ h += '<option value="' + esc(u) + '"' + (u===cur?' selected':'') + '>' + esc(u) + '</option>'; });
+  return h;
+}
+function ordererOptions(cur){
+  var h = '<option value=""></option>';
+  data.orderers.forEach(function(o){ h += '<option value="' + esc(o) + '"' + (o===cur?' selected':'') + '>' + esc(o) + '</option>'; });
+  return h;
+}
+function renderDrafts(){
+  var el = document.getElementById('drafts');
+  if(!data.drafts.length){ el.innerHTML = '<p class="note">下書きはありません。</p>'; return; }
+  var h = '<table><colgroup><col style="width:90px"><col style="width:170px"><col style="width:130px"><col style="width:110px"><col style="width:70px"><col style="width:70px"><col style="width:95px"><col style="width:260px"><col style="width:90px"><col style="width:110px"></colgroup><tr><th>注文No.</th><th>型式</th><th>名称</th><th>メーカー</th><th>数量</th><th>単位</th><th>発注者</th><th>備考</th><th>整合性</th><th></th></tr>';
+  data.drafts.forEach(function(r){
+    h += '<tr><td>' + esc(r.no) + '</td>'
+      + '<td><input list="models" data-row="' + r.row + '" data-f="model" value="' + esc(r.model) + '"></td>'
+      + '<td><input data-row="' + r.row + '" data-f="name" value="' + esc(r.name) + '"></td>'
+      + '<td><input data-row="' + r.row + '" data-f="maker" value="' + esc(r.maker) + '"></td>'
+      + '<td><input data-row="' + r.row + '" data-f="qty" value="' + esc(r.qty) + '" style="width:70px"></td>'
+      + '<td><select data-row="' + r.row + '" data-f="unit">' + unitOptions(r.unit) + '</select></td>'
+      + '<td><select data-row="' + r.row + '" data-f="orderer">' + ordererOptions(r.orderer) + '</select></td>'
+      + '<td><textarea rows="2" data-row="' + r.row + '" data-f="remark">' + esc(r.remark) + '</textarea></td>'
+      + '<td>' + esc(r.check) + '</td>'
+      + '<td><button onclick="saveDraft(' + r.row + ')">保存</button><br><button onclick="submitDraft(' + r.row + ')">承認待ちにする</button></td></tr>';
+  });
+  h += '</table>';
+  el.innerHTML = h;
+}
+function readRow(row){
+  var f = {};
+  var els = document.querySelectorAll('[data-row="' + row + '"]');
+  els.forEach(function(el){ f[el.getAttribute('data-f')] = el.value; });
+  return f;
+}
+// 書き込みは fetch POST ではなく隠しフォーム＋隠し iframe で送る
+// （Apps Script の exec URL はリダイレクトで fetch の POST 本文が落ちるため）。
+// iframe の中身は別ドメインで読めないので、送ったあと一覧を再取得して反映を確認する。
+function postWrite(action, row, payloadObj, okMsg, expect){
+  setMsg('送信中…','');
+  pendingWrite = { action: action, row: row, okMsg: okMsg, expect: expect || {} };
+  document.getElementById('pfAction').value = action;
+  document.getElementById('pfRow').value = String(row);
+  document.getElementById('pfPayload').value = payloadObj ? JSON.stringify(payloadObj) : '';
+  document.getElementById('postForm').submit();
+}
+function onPostFrameLoad(){
+  if (!pendingWrite) return; // 初回の空読み込み
+  var p = pendingWrite; pendingWrite = null;
+  pendingVerify = p;
+  loadLists();
+}
+function findRowByNumber(row){
+  var lists = [data.drafts, data.ordered, data.arrived];
+  for (var i = 0; i < lists.length; i++) {
+    for (var j = 0; j < lists[i].length; j++) {
+      if (lists[i][j].row === row) return lists[i][j];
+    }
+  }
+  return null;
+}
+function verifyWrite(p){
+  var r = findRowByNumber(p.row);
+  var ok = false;
+  if (p.action === 'update') ok = !!(r && r.model === p.expect.model);
+  else if (p.action === 'submit') ok = !!(r && r.status === '承認待ち');
+  else if (p.action === 'withdraw') ok = !!(r && r.status === '下書き');
+  setMsg(ok ? p.okMsg : '反映されませんでした。もう一度お試しください。', ok ? 'ok' : 'err');
+}
+function saveDraft(row){
+  var f = readRow(row);
+  postWrite('update', row, f, '保存しました。', { model: String(f.model || '').trim() });
+}
+function submitDraft(row){
+  if(!confirm('承認待ちにします。よろしいですか？')) return;
+  postWrite('submit', row, null, '承認待ちにしました。', {});
+}
+function withdraw(row){
+  if(!confirm('下書きに戻します。よろしいですか？')) return;
+  postWrite('withdraw', row, null, '下書きに戻しました。', {});
+}
+function renderOrdered(){
+  var el = document.getElementById('ordered');
+  if(!data.ordered.length){ el.innerHTML = '<p class="note">注文済みはありません。</p>'; return; }
+  var h = '<table><tr><th>注文No.</th><th>型式</th><th>名称</th><th>メーカー</th><th>数量</th><th>単位</th><th>発注者</th><th>ステータス</th><th>整合性</th><th>備考</th><th></th></tr>';
+  data.ordered.forEach(function(r){
+    h += '<tr><td>' + esc(r.no) + '</td><td>' + esc(r.model) + '</td><td>' + esc(r.name) + '</td><td>' + esc(r.maker) + '</td><td>' + esc(r.qty) + '</td><td>' + esc(r.unit) + '</td><td>' + esc(r.orderer) + '</td><td>' + esc(r.status) + '</td><td>' + esc(r.check) + '</td><td>' + esc(r.remark) + '</td><td>'
+      + (r.status === '承認待ち' ? '<button onclick="withdraw(' + r.row + ')">下書きに戻す</button>' : '') + '</td></tr>';
+  });
+  h += '</table>';
+  el.innerHTML = h;
+}
+function renderArrived(){
+  var el = document.getElementById('arrived');
+  if(!data.arrived.length){ el.innerHTML = '<p class="note">入荷済みはありません。</p>'; return; }
+  var h = '<table><tr><th>注文No.</th><th>型式</th><th>名称</th><th>メーカー</th><th>数量</th><th>単位</th><th>発注者</th><th>入荷日</th><th>備考</th></tr>';
+  data.arrived.forEach(function(r){
+    h += '<tr><td>' + esc(r.no) + '</td><td>' + esc(r.model) + '</td><td>' + esc(r.name) + '</td><td>' + esc(r.maker) + '</td><td>' + esc(r.qty) + '</td><td>' + esc(r.unit) + '</td><td>' + esc(r.orderer) + '</td><td>' + esc(r.arrivedDate) + '</td><td>' + esc(r.remark) + '</td></tr>';
+  });
+  h += '</table>';
+  el.innerHTML = h;
+}
+document.getElementById('postForm').action = API_URL;
+loadLists();
+</script>
+</body>
+</html>
