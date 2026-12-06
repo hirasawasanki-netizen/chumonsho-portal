@@ -86,6 +86,18 @@ const COL_MAKER_NORM = 21; // U メーカー（正規化）
 const SHEET_MODEL = '型式マスタ';
 // 数式の列（A・J・O・P・Q・R・S・U）
 const FORMULA_COLS = [1, 10, 15, 16, 17, 18, 19, 21];
+// 数式のひな形（{r} は行番号）。上の行からコピーするのではなく、ここから直接書き込む。
+// 行を消して数式がなくなったときでも、型式を入れ直せば復活する。3行目でも使える。
+const FORMULA_TEMPLATES = {
+  1: '="注文-"&TEXT(ROW()-2,"0000")',
+  10: '=IF(H{r}="","",IFERROR(IF(VLOOKUP(H{r},承認ルール!$A:$C,3,FALSE)="可","承認不要","可の7人のいずれか"),"未設定"))',
+  15: '=IFERROR(LET(d,D{r},m,IFERROR(VLOOKUP(d,\'型式マスタ\'!B:C,2,FALSE),""),mm,IF(m="","",IFERROR(VLOOKUP(m,\'メーカー別名\'!A:B,2,FALSE),m)),IF(d="","",IF(ISNA(MATCH(d,\'型式マスタ\'!B:B,0)),"新規：履歴なし（要確認）",IF(G{r}="","単位なし",IF(AND(m<>"",mm<>U{r}),"要確認：メーカー不一致",IF(AND(S{r}<>"",S{r}<>U{r}),"要確認：メーカー不一致（在庫）","OK")))))),"エラー")',
+  16: '=IFERROR(VLOOKUP(D{r},\'在庫マスタ\'!A:D,4,FALSE),"")',
+  17: '=IF(D{r}="","",HYPERLINK("https://www.monotaro.com/s/?q="&ENCODEURL(D{r}),"モノタロウ"))',
+  18: '=IF(D{r}="","",HYPERLINK("https://www.misumi-ec.com/vona2/result/?Keyword="&ENCODEURL(D{r}),"ミスミ"))',
+  19: '=IFERROR(VLOOKUP(D{r},\'在庫マスタ\'!A:B,2,FALSE),"")',
+  21: '=IFERROR(VLOOKUP(E{r},\'メーカー別名\'!A:B,2,FALSE),E{r})'
+};
 
 const FLOW = ['下書き', '承認待ち', '承認済み', '発注済み', '入荷済み', 'キャンセル'];
 
@@ -120,26 +132,27 @@ function onEdit(e) {
   const row = e.range.getRow();
   if (row < 3) return; // 1行目は説明、2行目は見出し
   const col = e.range.getColumn();
+  const nRows = e.range.getNumRows();
+  const nCols = e.range.getNumColumns();
+  const single = nRows === 1 && nCols === 1;
   // 下書き以外の行は、注文内容を変更できない（承認後に内容が変わるのを防ぐ）。
   // 変えられるのはステータス（K列）・入荷予定日（M列）・入荷済みチェック（N列）だけ。
-  // 修正したいときはステータスを「下書き」に戻してから直す。
+  // 修正したいときはステータスを「下書き」に戻してから直します。
+  // 複数行の貼り付けのときは、範囲内のすべての行を調べる。
   if (col !== COL_STATUS && col !== COL_ETA && col !== COL_ARRIVED) {
-    const status = sheet.getRange(row, COL_STATUS).getValue();
-    if (status && status !== '下書き') {
-      const single = e.range.getNumRows() === 1 && e.range.getNumColumns() === 1;
+    let locked = false;
+    for (let r = row; r < row + nRows; r++) {
+      const st = sheet.getRange(r, COL_STATUS).getValue();
+      if (st && st !== '下書き') { locked = true; break; }
+    }
+    if (locked) {
       if (single) {
-        if (FORMULA_COLS.indexOf(col) >= 0 && row > 3) {
-          // 数式の列は、上の行から数式をコピーし直す
-          const prev = row - 1;
-          const f = sheet.getRange(prev, col).getFormula();
-          if (f) {
-            const re = new RegExp('(\\$?[A-Z]{1,2}\\$?)' + prev + '(?![0-9])', 'g');
-            e.range.setFormula(f.replace(re, '$1' + row));
-          } else if (e.oldValue !== undefined) {
-            e.range.setValue(e.oldValue);
-          } else {
-            e.range.setValue('');
-          }
+        if (FORMULA_COLS.indexOf(col) >= 0) {
+          // 数式の列は、ひな形から立て直す
+          const t = FORMULA_TEMPLATES[col];
+          if (t) e.range.setFormula(t.replace(/\{r\}/g, row));
+          else if (e.oldValue !== undefined) e.range.setValue(e.oldValue);
+          else e.range.setValue('');
         } else if (e.oldValue !== undefined) {
           e.range.setValue(e.oldValue);
         } else {
@@ -152,25 +165,14 @@ function onEdit(e) {
       return;
     }
   }
-  // 新しい行に型式が入ったら、数式の列を上の行からコピーする
-  if (col === COL_MODEL && e.value) copyFormulas_(sheet, row);
-  // 型式：前後の空白を取る。プルダウンの表示文字列（「型式 ｜ メーカー ｜ 単位」）が
-  // 入っていたら型式だけ残す。名称・メーカー・単位が空なら、型式マスタの履歴から自動で入れる
-  // （すでに入っている値は上書きしない）
-  if (col === COL_MODEL && e.value) {
-    let model = String(e.value).trim();
-    if (model.indexOf(' ｜ ') >= 0) model = model.split(' ｜ ')[0].trim();
-    if (model !== String(e.value)) sheet.getRange(row, COL_MODEL).setValue(model);
-    const hist = lookupModel_(model);
-    if (hist) {
-      if (!sheet.getRange(row, COL_NAME).getValue()) sheet.getRange(row, COL_NAME).setValue(hist.name);
-      if (!sheet.getRange(row, COL_MAKER).getValue()) sheet.getRange(row, COL_MAKER).setValue(hist.maker);
-      if (!sheet.getRange(row, COL_UNIT).getValue()) sheet.getRange(row, COL_UNIT).setValue(hist.unit);
+  // 型式が入った行は、数式の列を立て直し、名称・メーカー・単位を型式マスタから自動で入れる。
+  // 複数行の貼り付けのときは、範囲内のすべての行を1行ずつ処理する。
+  if (col <= COL_MODEL && COL_MODEL < col + nCols) {
+    const dVals = sheet.getRange(row, COL_MODEL, nRows, 1).getValues();
+    for (let i = 0; i < nRows; i++) {
+      if (dVals[i][0]) processModelRow_(sheet, row + i, dVals[i][0]);
     }
-  }
-  // 注文日：型式を入れた日を自動で入れる（空のときだけ。手で入れた日付は上書きしない）
-  if (col === COL_MODEL && e.value && !sheet.getRange(row, COL_ORDER_DATE).getValue()) {
-    sheet.getRange(row, COL_ORDER_DATE).setValue(new Date());
+    invalidatePortalCache_();
   }
   // 入荷済み：チェックを入れた日を入荷日に自動で入れる。チェックを外したら入荷日を消す
   if (col === COL_ARRIVED) {
@@ -212,6 +214,41 @@ function onEdit(e) {
   if (newStatus === '入荷済み') archiveRow_(sheet, row);
 }
 
+// 型式が入った行の処理（1行分）。数式の列がまだなければひな形から立て直し、
+// 型式の前後の空白を取り、名称・メーカー・単位を型式マスタから自動で入れる。
+// 注文日が空なら当日を入れる。複数行の貼り付けのときは、onEdit が範囲内のすべての行でこれを呼ぶ。
+function processModelRow_(sheet, r, raw) {
+  if (!sheet.getRange(r, 1).getFormula()) copyFormulas_(sheet, r);
+  let model = String(raw).trim();
+  if (model.indexOf(' ｜ ') >= 0) model = model.split(' ｜ ')[0].trim();
+  if (model !== String(raw)) sheet.getRange(r, COL_MODEL).setValue(model);
+  fillFromMaster_(sheet, r, model);
+  // 注文日：型式を入れた日を自動で入れる（空のときだけ。手で入れた日付は上書きしない）
+  if (!sheet.getRange(r, COL_ORDER_DATE).getValue()) {
+    sheet.getRange(r, COL_ORDER_DATE).setValue(new Date());
+  }
+}
+
+// 名称・メーカー・単位を型式マスタの履歴から自動で入れる。
+// マスタにある型式：空欄または「該当なし」のセルにマスタの値を入れる。
+// マスタにない型式：空欄または「該当なし」の名称・メーカーに「該当なし」を入れる（単位は空欄のまま）。
+function fillFromMaster_(sheet, row, model) {
+  const hist = lookupModel_(model);
+  if (hist) {
+    const name = sheet.getRange(row, COL_NAME).getValue();
+    if (!name || name === '該当なし') sheet.getRange(row, COL_NAME).setValue(hist.name);
+    const maker = sheet.getRange(row, COL_MAKER).getValue();
+    if (!maker || maker === '該当なし') sheet.getRange(row, COL_MAKER).setValue(hist.maker);
+    const unit = sheet.getRange(row, COL_UNIT).getValue();
+    if (!unit || unit === '該当なし') sheet.getRange(row, COL_UNIT).setValue(hist.unit);
+  } else {
+    const name = sheet.getRange(row, COL_NAME).getValue();
+    if (!name || name === '該当なし') sheet.getRange(row, COL_NAME).setValue('該当なし');
+    const maker = sheet.getRange(row, COL_MAKER).getValue();
+    if (!maker || maker === '該当なし') sheet.getRange(row, COL_MAKER).setValue('該当なし');
+  }
+}
+
 // 型式マスタから型式を引く。{ name, maker, unit } を返す。なければ null。
 // 型式マスタの列：A名称・B型式キー・Cメーカー・D単位・E注文回数。
 // 完全一致がなければ、型式を含むマスタの行を探す
@@ -229,6 +266,8 @@ function lookupModel_(model) {
     if (String(r[1] || '').trim() === key) { found = { name: r[0] || '', maker: r[2] || '', unit: r[3] || '' }; break; }
   }
   if (found) {
+    // マスタのメーカーが「該当なし」のときは、空欄と同じ扱いにする
+    if (found.maker === '該当なし') found.maker = '';
     if (!found.name) {
       for (const r of vals) {
         if (String(r[1] || '').indexOf(key) >= 0 && r[0]) { found.name = r[0]; break; }
@@ -237,7 +276,11 @@ function lookupModel_(model) {
     return found;
   }
   for (const r of vals) {
-    if (String(r[1] || '').indexOf(key) >= 0) return { name: r[0] || '', maker: r[2] || '', unit: r[3] || '' };
+    if (String(r[1] || '').indexOf(key) >= 0) {
+      const m2 = { name: r[0] || '', maker: r[2] || '', unit: r[3] || '' };
+      if (m2.maker === '該当なし') m2.maker = '';
+      return m2;
+    }
   }
   return null;
 }
@@ -248,8 +291,10 @@ function lookupModel_(model) {
 function registerModel_(sheet, row) {
   const model = String(sheet.getRange(row, COL_MODEL).getValue() || '').trim();
   if (!model) return;
-  const maker = String(sheet.getRange(row, COL_MAKER_NORM).getValue() || sheet.getRange(row, COL_MAKER).getValue() || '').trim();
-  const unit = String(sheet.getRange(row, COL_UNIT).getValue() || '').trim();
+  let maker = String(sheet.getRange(row, COL_MAKER_NORM).getValue() || sheet.getRange(row, COL_MAKER).getValue() || '').trim();
+  if (maker === '該当なし') maker = ''; // 「該当なし」はマスタに登録しない
+  let unit = String(sheet.getRange(row, COL_UNIT).getValue() || '').trim();
+  if (unit === '該当なし') unit = '';
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const m = ss.getSheetByName(SHEET_MODEL);
   if (!m) return;
@@ -258,8 +303,8 @@ function registerModel_(sheet, row) {
   for (let i = 0; i < vals.length; i++) {
     if (String(vals[i][1] || '').trim() === model) {
       m.getRange(i + 2, 5).setValue((Number(vals[i][4]) || 0) + 1);
-      if (!vals[i][2] && maker) m.getRange(i + 2, 3).setValue(maker);
-      if (!vals[i][3] && unit) m.getRange(i + 2, 4).setValue(unit);
+      if ((!vals[i][2] || vals[i][2] === '該当なし') && maker) m.getRange(i + 2, 3).setValue(maker);
+      if ((!vals[i][3] || vals[i][3] === '該当なし') && unit) m.getRange(i + 2, 4).setValue(unit);
       invalidatePortalCache_();
       return;
     }
@@ -371,15 +416,11 @@ function insertDraft_(f) {
   sheet.getRange(row, COL_ORDERER).setValue(String((f && f.orderer) || '').trim());
   sheet.getRange(row, COL_REMARK).setValue(String((f && f.remark) || '').trim());
   sheet.getRange(row, COL_STATUS).setValue('下書き');
-  // 数式の列がまだない行（空き行）は、上の行からコピーする
+  // 数式の列がまだない行（空き行）は、ひな形から立て直す
   if (!sheet.getRange(row, 1).getFormula()) copyFormulas_(sheet, row);
   // 名称・メーカー・単位が空なら、型式マスタの履歴から自動で入れる
-  const hist = lookupModel_(model);
-  if (hist) {
-    if (!sheet.getRange(row, COL_NAME).getValue()) sheet.getRange(row, COL_NAME).setValue(hist.name);
-    if (!sheet.getRange(row, COL_MAKER).getValue()) sheet.getRange(row, COL_MAKER).setValue(hist.maker);
-    if (!sheet.getRange(row, COL_UNIT).getValue()) sheet.getRange(row, COL_UNIT).setValue(hist.unit);
-  }
+  // （マスタにない型式は「該当なし」になる）
+  fillFromMaster_(sheet, row, model);
   invalidatePortalCache_();
   return row;
 }
@@ -480,16 +521,12 @@ function notify_(sheet, row, oldStatus, newStatus) {
   }
 }
 
-// 数式の列（A・J・O・P・Q・R・S・U）を上の行からコピーする
-// 注意：数式の中の行番号（D7・F7など）も新しい行番号に書き換える。
-// そのままコピーすると、前の行の内容を参照したままになりチェック結果がずれる。
+// 数式の列（A・J・O・P・Q・R・S・U）をひな形（FORMULA_TEMPLATES）から直接書き込む。
+// 上の行からコピーしないので、上の行の数式が消えていても、3行目でも復活する。
 function copyFormulas_(sheet, row) {
-  const prev = row - 1;
-  if (prev < 3) return;
-  const re = new RegExp('(\\$?[A-Z]{1,2}\\$?)' + prev + '(?![0-9])', 'g');
   FORMULA_COLS.forEach(function (c) {
-    const f = sheet.getRange(prev, c).getFormula();
-    if (f) sheet.getRange(row, c).setFormula(f.replace(re, '$1' + row));
+    var t = FORMULA_TEMPLATES[c];
+    if (t) sheet.getRange(row, c).setFormula(t.replace(/\{r\}/g, row));
   });
 }
 
@@ -563,7 +600,7 @@ function doPost(e) {
 
 // 下書き・注文済み・入荷済みの一覧と、型式・発注者の候補を返す
 // （GitHub Pages 版ポータルも同じ一覧を使う。結果は 300 秒キャッシュする）
-const PORTAL_CACHE_KEY = 'portal_lists_v1';
+const PORTAL_CACHE_KEY = 'portal_lists_v2'; // v2: modelInfo を追加したため、旧キャッシュと区別する
 const PORTAL_CACHE_TTL = 300; // 秒
 
 // 一覧データを返す。キャッシュにあればそれを使い、なければ作って保存する。
@@ -613,13 +650,21 @@ function buildPortalData_() {
       arrived.push(rowToObj_(avals[i], i + 3));
     }
   }
-  // 型式マスタ（候補用）と承認ルール（発注者用）をそのまま読む
+  // 型式マスタ（候補用）と承認ルール（発注者用）をそのまま読む。
+  // modelInfo はポータルで型式を入れたときにその場で名称・メーカー・単位を出すための表。
   const m = ss.getSheetByName(SHEET_MODEL);
   const models = [];
+  const modelInfo = {};
   if (m && m.getLastRow() > 1) {
-    const mvals = m.getRange(2, 2, m.getLastRow() - 1, 1).getValues();
+    const mvals = m.getRange(2, 1, m.getLastRow() - 1, 4).getValues();
     for (let i = 0; i < mvals.length; i++) {
-      if (String(mvals[i][0] || '').trim()) models.push(String(mvals[i][0]));
+      const key = String(mvals[i][1] || '').trim();
+      if (!key) continue;
+      models.push(key);
+      if (!modelInfo[key]) {
+        const mk = String(mvals[i][2] || '');
+        modelInfo[key] = { name: String(mvals[i][0] || ''), maker: mk === '該当なし' ? '' : mk, unit: String(mvals[i][3] || '') };
+      }
     }
   }
   const rule = ss.getSheetByName(SHEET_RULE);
@@ -630,7 +675,7 @@ function buildPortalData_() {
       if (String(rvals[i][0] || '').trim()) orderers.push(String(rvals[i][0]));
     }
   }
-  return { drafts: drafts, ordered: ordered, arrived: arrived, models: models, orderers: orderers };
+  return { drafts: drafts, ordered: ordered, arrived: arrived, models: models, modelInfo: modelInfo, orderers: orderers };
 }
 
 function rowToObj_(r, row) {
@@ -665,12 +710,7 @@ function webUpdateDraft(row, f) {
       sheet.getRange(row, COL_ORDER_DATE).setValue(new Date());
     }
     if (!sheet.getRange(row, 1).getFormula()) copyFormulas_(sheet, row);
-    const hist = lookupModel_(model);
-    if (hist) {
-      if (!sheet.getRange(row, COL_NAME).getValue()) sheet.getRange(row, COL_NAME).setValue(hist.name);
-      if (!sheet.getRange(row, COL_MAKER).getValue()) sheet.getRange(row, COL_MAKER).setValue(hist.maker);
-      if (!sheet.getRange(row, COL_UNIT).getValue()) sheet.getRange(row, COL_UNIT).setValue(hist.unit);
-    }
+    fillFromMaster_(sheet, row, model);
     invalidatePortalCache_();
     return { ok: true };
   } catch (err) {
@@ -790,10 +830,71 @@ function showTab(name){
   document.getElementById('tabbtn-' + name).classList.add('active');
 }
 function loadLists(){
-  setMsg('読み込み中…','');
-  google.script.run.withSuccessHandler(function(d){ data = d; renderAll(); setMsg('',''); })
+  setMsg(data ? '更新中…' : '読み込み中…','');
+  google.script.run.withSuccessHandler(function(d){ data = d; saveCached(d); renderAll(); setMsg('',''); })
     .withFailureHandler(function(e){ setMsg('読み込みに失敗しました：' + e.message, 'err'); })
     .webGetLists();
+}
+// 前回読んだ一覧をブラウザに残しておき、開いた直後にまずそれを表示する
+// （サーバーからの読み込みは数秒かかるため）。そのあと loadLists() が新しい一覧で上書きする。
+var LS_LISTS_KEY = 'portal_lists_v2';
+function loadCached(){
+  try {
+    var raw = localStorage.getItem(LS_LISTS_KEY);
+    if (!raw) return false;
+    var d = JSON.parse(raw);
+    if (!d || !d.models) return false;
+    data = d;
+    renderAll();
+    setMsg('更新中…','');
+    return true;
+  } catch (err) { return false; }
+}
+function saveCached(d){
+  try { localStorage.setItem(LS_LISTS_KEY, JSON.stringify(d)); } catch (err) {}
+}
+// 型式を入れると、その場で名称・メーカー・単位を型式マスタから自動で入れる。
+// マスタにない型式は名称・メーカーに「該当なし」を入れる（単位は空欄のまま）。
+// すでに入っている値は上書きしない（「該当なし」のときだけ入れ直す）。
+function fillByModel(input){
+  var model = (input.value || '').trim();
+  if (!model || !data || !data.modelInfo) return;
+  var tr = input.closest('tr');
+  if (!tr) return;
+  var nameEl = tr.querySelector('[data-f="name"], [data-new="name"]');
+  var makerEl = tr.querySelector('[data-f="maker"], [data-new="maker"]');
+  var unitEl = tr.querySelector('[data-f="unit"], [data-new="unit"]');
+  var info = data.modelInfo[model];
+  if (info) {
+    if (nameEl && (!nameEl.value || nameEl.value === '該当なし')) nameEl.value = info.name || '';
+    if (makerEl && (!makerEl.value || makerEl.value === '該当なし')) makerEl.value = info.maker || '';
+    if (unitEl && (!unitEl.value || unitEl.value === '該当なし')) unitEl.value = info.unit || '';
+  } else {
+    if (nameEl && (!nameEl.value || nameEl.value === '該当なし')) nameEl.value = '該当なし';
+    if (makerEl && (!makerEl.value || makerEl.value === '該当なし')) makerEl.value = '該当なし';
+  }
+}
+document.getElementById('drafts').addEventListener('change', function(e){
+  var t = e.target;
+  if (t && (t.getAttribute('data-f') === 'model' || t.getAttribute('data-new') === 'model')) fillByModel(t);
+});
+// 書き込みを待たずに手元の表を先に直して表示する（体感を速くする）。
+// そのあと一覧を再取得して、サーバー側の結果で確認する。
+function applyLocalWrite(action, row, f){
+  if (!data) return;
+  var i, r;
+  if (action === 'update' && f) {
+    data.drafts.forEach(function(r){ if (r.row === row) { r.name = f.name; r.model = f.model; r.maker = f.maker; r.qty = f.qty; r.unit = f.unit; r.orderer = f.orderer; r.remark = f.remark; } });
+  } else if (action === 'submit') {
+    for (i = 0; i < data.drafts.length; i++) { if (data.drafts[i].row === row) { r = data.drafts.splice(i, 1)[0]; r.status = '承認待ち'; data.ordered.unshift(r); break; } }
+  } else if (action === 'withdraw') {
+    for (i = 0; i < data.ordered.length; i++) { if (data.ordered[i].row === row) { r = data.ordered.splice(i, 1)[0]; r.status = '下書き'; data.drafts.unshift(r); break; } }
+  } else if (action === 'deleteArrived') {
+    data.arrived = data.arrived.filter(function(r){ return r.row !== row; });
+  } else if (action === 'addDraft' && f) {
+    data.drafts.unshift({ row: 0, no: '（新規）', date: '', name: f.name || '', model: f.model || '', maker: f.maker || '', qty: f.qty || '', unit: f.unit || '', orderer: f.orderer || '', remark: f.remark || '', approver: '', status: '下書き', approvedAt: '', eta: '', arrived: false, check: '', arrivedDate: '' });
+  }
+  renderAll();
 }
 function renderAll(){
   var dl = document.getElementById('models');
@@ -842,11 +943,13 @@ function readRow(row){
   return f;
 }
 function saveDraft(row){
+  var f = readRow(row);
+  applyLocalWrite('update', row, f);
   setMsg('保存中…','');
   google.script.run.withSuccessHandler(function(r){
     if(r.ok){ setMsg('保存しました。','ok'); loadLists(); } else { setMsg(r.error,'err'); }
   }).withFailureHandler(function(e){ setMsg('保存に失敗しました：' + e.message,'err'); })
-  .webUpdateDraft(row, readRow(row));
+  .webUpdateDraft(row, f);
 }
 // 「＋ 新規注文」：下書き表の末尾に空の入力行を1行だけ出す。
 // 下書きが0件のときもここから入力できる。開いている行があれば増やさず型式欄に移る。
@@ -882,6 +985,7 @@ function saveNewDraft(){
   var f = {};
   document.querySelectorAll('[data-new]').forEach(function(el){ f[el.getAttribute('data-new')] = el.value; });
   if (!String(f.model || '').trim()) { setMsg('型式を入れてください。','err'); return; }
+  applyLocalWrite('addDraft', 0, f);
   setMsg('保存中…','');
   google.script.run.withSuccessHandler(function(r){
     if(r.ok){ newDraftOpen = false; setMsg('追加しました。','ok'); loadLists(); } else { setMsg(r.error,'err'); }
@@ -890,6 +994,7 @@ function saveNewDraft(){
 }
 function submitDraft(row){
   if(!confirm('承認待ちにします。よろしいですか？')) return;
+  applyLocalWrite('submit', row);
   setMsg('送信中…','');
   google.script.run.withSuccessHandler(function(r){
     if(r.ok){ setMsg('承認待ちにしました。','ok'); loadLists(); } else { setMsg(r.error,'err'); }
@@ -898,6 +1003,7 @@ function submitDraft(row){
 }
 function withdraw(row){
   if(!confirm('下書きに戻します。よろしいですか？')) return;
+  applyLocalWrite('withdraw', row);
   google.script.run.withSuccessHandler(function(r){
     if(r.ok){ setMsg('下書きに戻しました。','ok'); loadLists(); } else { setMsg(r.error,'err'); }
   }).withFailureHandler(function(e){ setMsg('失敗しました：' + e.message,'err'); })
@@ -926,12 +1032,14 @@ function renderArrived(){
 }
 function deleteArrived(row){
   if(!confirm('この入荷済みの注文を削除しますか？')) return;
+  applyLocalWrite('deleteArrived', row);
   setMsg('削除中…','');
   google.script.run.withSuccessHandler(function(r){
     if(r.ok){ setMsg('削除しました。','ok'); loadLists(); } else { setMsg(r.error,'err'); }
   }).withFailureHandler(function(e){ setMsg('削除に失敗しました：' + e.message,'err'); })
   .webDeleteArrived(row);
 }
+loadCached();
 loadLists();
 </script>
 </body>
