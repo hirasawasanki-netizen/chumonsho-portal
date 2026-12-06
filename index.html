@@ -166,6 +166,8 @@ function applyLocalWrite(action, row, f){
     for (i = 0; i < data.ordered.length; i++) { if (data.ordered[i].row === row) { r = data.ordered.splice(i, 1)[0]; r.status = '下書き'; data.drafts.unshift(r); break; } }
   } else if (action === 'deleteArrived') {
     data.arrived = data.arrived.filter(function(r){ return r.row !== row; });
+  } else if (action === 'deleteDraft') {
+    data.drafts = data.drafts.filter(function(r){ return r.row !== row; });
   } else if (action === 'addDraft' && f) {
     data.drafts.unshift({ row: 0, no: '（新規）', date: '', name: f.name || '', model: f.model || '', maker: f.maker || '', qty: f.qty || '', unit: f.unit || '', orderer: f.orderer || '', remark: f.remark || '', approver: '', status: '下書き', approvedAt: '', eta: '', arrived: false, check: '', arrivedDate: '' });
   }
@@ -200,7 +202,7 @@ function renderDrafts(){
       + '<td><select data-row="' + r.row + '" data-f="orderer">' + ordererOptions(r.orderer) + '</select></td>'
       + '<td><textarea rows="2" data-row="' + r.row + '" data-f="remark">' + esc(r.remark) + '</textarea></td>'
       + '<td>' + esc(r.check) + '</td>'
-      + '<td><button onclick="saveDraft(' + r.row + ')">保存</button><br><button onclick="submitDraft(' + r.row + ')">承認待ちにする</button></td></tr>';
+      + '<td><button onclick="saveDraft(' + r.row + ')">保存</button><br><button onclick="submitDraft(' + r.row + ')">承認待ちにする</button><br><button onclick="deleteDraft(' + r.row + ')">削除</button></td></tr>';
   });
   h += '</table>';
   el.innerHTML = h;
@@ -246,6 +248,7 @@ function verifyWrite(p){
   else if (p.action === 'withdraw') ok = !!(r && r.status === '下書き');
   else if (p.action === 'addDraft') ok = data.drafts.length > (p.expect.draftsBefore || 0);
   else if (p.action === 'deleteArrived') ok = !data.arrived.some(function(a){ return a.row === p.row; });
+  else if (p.action === 'deleteDraft') ok = data.drafts.length < (p.expect.draftsBefore || 0);
   setMsg(ok ? p.okMsg : '反映されませんでした。もう一度お試しください。', ok ? 'ok' : 'err');
 }
 function saveDraft(row){
@@ -321,6 +324,10 @@ function renderArrived(){
 function deleteArrived(row){
   if(!confirm('この入荷済みの注文を削除しますか？')) return;
   postWrite('deleteArrived', row, null, '削除しました。', {});
+}
+function deleteDraft(row){
+  if(!confirm('この下書きを削除しますか？')) return;
+  postWrite('deleteDraft', row, null, '削除しました。', { draftsBefore: data.drafts.length });
 }
 document.getElementById('postForm').action = API_URL;
 loadCached();
