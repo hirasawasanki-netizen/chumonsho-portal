@@ -541,7 +541,7 @@ function revert_(e, oldValue, message) {
 // [アクセスできるユーザー：全員] > [デプロイ]。表示されるURLを配る。
 // Code.gs を変えたら、デプロイの管理から新しいバージョンで再デプロイする。
 // 注意：URLを知っている人はだれでも下書きを変えられます。URLは社内だけで共有する。
-// ここでできるのは下書きの修正・新規追加と「下書き→承認待ち」「承認待ち→下書き」、
+// ここでできるのは下書きの修正・新規追加・削除と「下書き→承認待ち」「承認待ち→下書き」、
 // 入荷済みリストの行削除。承認済み・発注済み・入荷済みの操作はスプレッドシートで行う。
 // GitHub Pages 版（github-pages/index.html）も同じ一覧・書き込みを JSON API 経由で使う。
 // 画面は GitHub Pages に置き、API_URL にこのウェブアプリの URL を入れる。
@@ -563,7 +563,7 @@ function doGet(e) {
 }
 
 // GitHub Pages 版ポータルからの書き込み用（フォーム POST を受ける）。
-// action: 'update' | 'submit' | 'withdraw' | 'addDraft' | 'deleteArrived'、
+// action: 'update' | 'submit' | 'withdraw' | 'addDraft' | 'deleteArrived' | 'deleteDraft'、
 // row: 行番号（addDraft は不要）、
 // payload: update / addDraft のときだけ JSON 文字列 {name,model,maker,qty,unit,orderer,remark}
 function doPost(e) {
@@ -587,6 +587,8 @@ function doPost(e) {
         res = webWithdraw(row);
       } else if (p.action === 'deleteArrived') {
         res = deleteArrivedRow_(row);
+      } else if (p.action === 'deleteDraft') {
+        res = deleteDraftRow_(row);
       } else {
         throw new Error('action が不正です。');
       }
@@ -784,6 +786,28 @@ function webDeleteArrived(row) {
   return deleteArrivedRow_(row);
 }
 
+// 注文台帳の指定行を削除する（ポータルから）。下書きの行だけ削除できる。
+// 注文No.は行番号から作る数式なので、行を消すと下の行の注文No.は詰めて振り直される。
+function deleteDraftRow_(row) {
+  try {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const sheet = ss.getSheetByName(SHEET_ORDER);
+    if (!sheet) return { ok: false, error: '注文台帳がありません。' };
+    if (!row || row < 3 || row > sheet.getLastRow()) return { ok: false, error: '行が見つかりません。' };
+    if (String(sheet.getRange(row, COL_STATUS).getValue()) !== '下書き') return { ok: false, error: '下書きの行だけ削除できます。' };
+    sheet.deleteRow(row);
+    invalidatePortalCache_();
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: String(err) };
+  }
+}
+
+// ポータルから下書きの行を削除する
+function webDeleteDraft(row) {
+  return deleteDraftRow_(row);
+}
+
 const WEB_HTML = `<!DOCTYPE html>
 <html lang="ja">
 <head>
@@ -891,6 +915,8 @@ function applyLocalWrite(action, row, f){
     for (i = 0; i < data.ordered.length; i++) { if (data.ordered[i].row === row) { r = data.ordered.splice(i, 1)[0]; r.status = '下書き'; data.drafts.unshift(r); break; } }
   } else if (action === 'deleteArrived') {
     data.arrived = data.arrived.filter(function(r){ return r.row !== row; });
+  } else if (action === 'deleteDraft') {
+    data.drafts = data.drafts.filter(function(r){ return r.row !== row; });
   } else if (action === 'addDraft' && f) {
     data.drafts.unshift({ row: 0, no: '（新規）', date: '', name: f.name || '', model: f.model || '', maker: f.maker || '', qty: f.qty || '', unit: f.unit || '', orderer: f.orderer || '', remark: f.remark || '', approver: '', status: '下書き', approvedAt: '', eta: '', arrived: false, check: '', arrivedDate: '' });
   }
@@ -931,7 +957,7 @@ function renderDrafts(){
       + '<td><select data-row="' + r.row + '" data-f="orderer">' + ordererOptions(r.orderer) + '</select></td>'
       + '<td><textarea rows="2" data-row="' + r.row + '" data-f="remark">' + esc(r.remark) + '</textarea></td>'
       + '<td>' + esc(r.check) + '</td>'
-      + '<td><button onclick="saveDraft(' + r.row + ')">保存</button><br><button onclick="submitDraft(' + r.row + ')">承認待ちにする</button></td></tr>';
+      + '<td><button onclick="saveDraft(' + r.row + ')">保存</button><br><button onclick="submitDraft(' + r.row + ')">承認待ちにする</button><br><button onclick="deleteDraft(' + r.row + ')">削除</button></td></tr>';
   });
   h += '</table>';
   el.innerHTML = h;
@@ -1038,6 +1064,15 @@ function deleteArrived(row){
     if(r.ok){ setMsg('削除しました。','ok'); loadLists(); } else { setMsg(r.error,'err'); }
   }).withFailureHandler(function(e){ setMsg('削除に失敗しました：' + e.message,'err'); })
   .webDeleteArrived(row);
+}
+function deleteDraft(row){
+  if(!confirm('この下書きを削除しますか？')) return;
+  applyLocalWrite('deleteDraft', row);
+  setMsg('削除中…','');
+  google.script.run.withSuccessHandler(function(r){
+    if(r.ok){ setMsg('削除しました。','ok'); loadLists(); } else { setMsg(r.error,'err'); }
+  }).withFailureHandler(function(e){ setMsg('削除に失敗しました：' + e.message,'err'); })
+  .webDeleteDraft(row);
 }
 loadCached();
 loadLists();
