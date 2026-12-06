@@ -42,6 +42,7 @@ var UNITS = ['個','袋','m','本','巻','枚','台','式','組','箱','kg','L',
 var JSONP_CB = '__portalList';
 var LS_MODELS_KEY = 'portal_models_v1';
 var LS_COUNT_KEY = 'portal_models_count_v1';
+var LS_LISTS_KEY = 'portal_lists_v2';
 var data = null;
 var pendingWrite = null;
 var pendingVerify = null;
@@ -57,7 +58,7 @@ function showTab(name){
   document.getElementById('tabbtn-' + name).classList.add('active');
 }
 function loadLists(){
-  setMsg('読み込み中…','');
+  setMsg(data ? '更新中…' : '読み込み中…','');
   window[JSONP_CB] = onPortalList;
   var old = document.getElementById('jsonpScript');
   if (old) old.parentNode.removeChild(old);
@@ -79,6 +80,7 @@ function onPortalList(d){
   if (jsonpTimer) { clearTimeout(jsonpTimer); jsonpTimer = null; }
   data = d;
   applyModelsCache(d);
+  saveCached(d);
   renderAll();
   if (pendingVerify) {
     var p = pendingVerify; pendingVerify = null;
@@ -108,6 +110,66 @@ function renderAll(){
   dl.innerHTML = '';
   data.models.forEach(function(m){ var o = document.createElement('option'); o.value = m; dl.appendChild(o); });
   renderDrafts(); renderOrdered(); renderArrived();
+}
+// 前回読んだ一覧をブラウザに残しておき、開いた直後にまずそれを表示する
+// （サーバーからの読み込みは数秒かかるため）。そのあと loadLists() が新しい一覧で上書きする。
+function loadCached(){
+  try {
+    var raw = localStorage.getItem(LS_LISTS_KEY);
+    if (!raw) return false;
+    var d = JSON.parse(raw);
+    if (!d || !d.models) return false;
+    data = d;
+    renderAll();
+    setMsg('更新中…','');
+    return true;
+  } catch (err) { return false; }
+}
+function saveCached(d){
+  try { localStorage.setItem(LS_LISTS_KEY, JSON.stringify(d)); } catch (err) {}
+}
+// 型式を入れると、その場で名称・メーカー・単位を型式マスタから自動で入れる。
+// マスタにない型式は名称・メーカーに「該当なし」を入れる（単位は空欄のまま）。
+// すでに入っている値は上書きしない（「該当なし」のときだけ入れ直す）。
+function fillByModel(input){
+  var model = (input.value || '').trim();
+  if (!model || !data || !data.modelInfo) return;
+  var tr = input.closest('tr');
+  if (!tr) return;
+  var nameEl = tr.querySelector('[data-f="name"], [data-new="name"]');
+  var makerEl = tr.querySelector('[data-f="maker"], [data-new="maker"]');
+  var unitEl = tr.querySelector('[data-f="unit"], [data-new="unit"]');
+  var info = data.modelInfo[model];
+  if (info) {
+    if (nameEl && (!nameEl.value || nameEl.value === '該当なし')) nameEl.value = info.name || '';
+    if (makerEl && (!makerEl.value || makerEl.value === '該当なし')) makerEl.value = info.maker || '';
+    if (unitEl && (!unitEl.value || unitEl.value === '該当なし')) unitEl.value = info.unit || '';
+  } else {
+    if (nameEl && (!nameEl.value || nameEl.value === '該当なし')) nameEl.value = '該当なし';
+    if (makerEl && (!makerEl.value || makerEl.value === '該当なし')) makerEl.value = '該当なし';
+  }
+}
+document.getElementById('drafts').addEventListener('change', function(e){
+  var t = e.target;
+  if (t && (t.getAttribute('data-f') === 'model' || t.getAttribute('data-new') === 'model')) fillByModel(t);
+});
+// 書き込みを待たずに手元の表を先に直して表示する（体感を速くする）。
+// そのあと一覧を再取得して、サーバー側の結果で確認する。
+function applyLocalWrite(action, row, f){
+  if (!data) return;
+  var i, r;
+  if (action === 'update' && f) {
+    data.drafts.forEach(function(r){ if (r.row === row) { r.name = f.name; r.model = f.model; r.maker = f.maker; r.qty = f.qty; r.unit = f.unit; r.orderer = f.orderer; r.remark = f.remark; } });
+  } else if (action === 'submit') {
+    for (i = 0; i < data.drafts.length; i++) { if (data.drafts[i].row === row) { r = data.drafts.splice(i, 1)[0]; r.status = '承認待ち'; data.ordered.unshift(r); break; } }
+  } else if (action === 'withdraw') {
+    for (i = 0; i < data.ordered.length; i++) { if (data.ordered[i].row === row) { r = data.ordered.splice(i, 1)[0]; r.status = '下書き'; data.drafts.unshift(r); break; } }
+  } else if (action === 'deleteArrived') {
+    data.arrived = data.arrived.filter(function(r){ return r.row !== row; });
+  } else if (action === 'addDraft' && f) {
+    data.drafts.unshift({ row: 0, no: '（新規）', date: '', name: f.name || '', model: f.model || '', maker: f.maker || '', qty: f.qty || '', unit: f.unit || '', orderer: f.orderer || '', remark: f.remark || '', approver: '', status: '下書き', approvedAt: '', eta: '', arrived: false, check: '', arrivedDate: '' });
+  }
+  renderAll();
 }
 function unitOptions(cur){
   var h = '<option value=""></option>';
@@ -153,6 +215,7 @@ function readRow(row){
 // （Apps Script の exec URL はリダイレクトで fetch の POST 本文が落ちるため）。
 // iframe の中身は別ドメインで読めないので、送ったあと一覧を再取得して反映を確認する。
 function postWrite(action, row, payloadObj, okMsg, expect){
+  applyLocalWrite(action, row, payloadObj);
   setMsg('送信中…','');
   pendingWrite = { action: action, row: row, okMsg: okMsg, expect: expect || {} };
   document.getElementById('pfAction').value = action;
@@ -260,6 +323,7 @@ function deleteArrived(row){
   postWrite('deleteArrived', row, null, '削除しました。', {});
 }
 document.getElementById('postForm').action = API_URL;
+loadCached();
 loadLists();
 </script>
 </body>
