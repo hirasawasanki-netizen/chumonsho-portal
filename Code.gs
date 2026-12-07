@@ -233,6 +233,9 @@ function processModelRow_(sheet, r, raw) {
 // マスタにある型式：空欄または「該当なし」のセルにマスタの値を入れる。
 // マスタにない型式：空欄または「該当なし」の名称・メーカーに「該当なし」を入れる（単位は空欄のまま）。
 function fillFromMaster_(sheet, row, model) {
+  // 型式が空のときは「該当なし」を書かない（型式を消しただけで名称・メーカーが
+  // 「該当なし」になるのを防ぐ）。該当なしは、型式が入っているのにマスタにないときだけ。
+  if (!String(model || '').trim()) return;
   const hist = lookupModel_(model);
   if (hist) {
     const name = sheet.getRange(row, COL_NAME).getValue();
