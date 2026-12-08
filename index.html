@@ -23,7 +23,8 @@ button{font-size:14px;padding:6px 12px;margin:2px}
 </head>
 <body>
 <h1>注文書（承認付き）</h1>
-<p class="note">注文の確認と下書きの修正ができます。型式は文字を入れると候補が出ます。承認・発注・入荷の操作はスプレッドシートで行います。URLを知っている人はだれでも下書きを変えられます。社内だけで共有してください。</p>
+<p class="note">注文の確認と下書きの修正ができます。型式は文字を入れると候補が出ます。まず作業者を選んでください。作業者の名前で注文・承認を行います。発注・入荷の操作はスプレッドシートで行います。URLを知っている人はだれでも注文を変えられます。社内だけで共有してください。</p>
+<p id="operatorBar">読み込み中…</p>
 <p><button onclick="loadLists()">更新</button> <span id="msg"></span></p>
 <p><button class="tab active" id="tabbtn-drafts" onclick="showTab('drafts')">下書き</button><button class="tab" id="tabbtn-ordered" onclick="showTab('ordered')">注文済み</button><button class="tab" id="tabbtn-arrived" onclick="showTab('arrived')">入荷済み</button></p>
 <div class="tabpage active" id="tab-drafts"><h2>下書き（修正できます）</h2><p><button onclick="addDraftRow()">＋ 新規注文</button></p><div id="drafts"><p class="note">読み込み中…</p></div></div>
@@ -44,6 +45,43 @@ var LS_MODELS_KEY = 'portal_models_v1';
 var LS_COUNT_KEY = 'portal_models_count_v1';
 var LS_LISTS_KEY = 'portal_lists_v2';
 var data = null;
+var operator = null;
+var LS_OPERATOR_KEY = 'portal_operator_v1';
+try { operator = sessionStorage.getItem(LS_OPERATOR_KEY) || null; } catch (err) {}
+// 書き込みは作業者を選んでから。選んでいなければ止める。
+function needOperator(){
+  if(!operator){ setMsg('まず作業者を選んでください。','err'); return false; }
+  return true;
+}
+function updateOperatorBar(){
+  var bar = document.getElementById('operatorBar');
+  if(!bar) return;
+  if(operator){
+    bar.innerHTML = '作業者：<b>' + esc(operator) + '</b> さんで作業中です。 <button onclick="changeOperator()">作業者を変更する</button>';
+  } else {
+    var h = '作業者：<select id="operatorSelect" style="width:auto"><option value=""></option>';
+    (data && data.orderers ? data.orderers : []).forEach(function(o){ h += '<option value="' + esc(o) + '">' + esc(o) + '</option>'; });
+    h += '</select> <button onclick="setOperator()">この名前で作業する</button> <span class="note">まず作業者を選んでください。</span>';
+    bar.innerHTML = h;
+  }
+}
+function setOperator(){
+  var sel = document.getElementById('operatorSelect');
+  var name = sel ? sel.value : '';
+  if(!name){ setMsg('作業者を選んでください。','err'); return; }
+  if(!confirm(name + 'さんで作業をすすめますか？')) return;
+  operator = name;
+  try { sessionStorage.setItem(LS_OPERATOR_KEY, name); } catch (err) {}
+  setMsg('', '');
+  updateOperatorBar();
+  renderAll();
+}
+function changeOperator(){
+  operator = null;
+  try { sessionStorage.removeItem(LS_OPERATOR_KEY); } catch (err) {}
+  updateOperatorBar();
+  renderAll();
+}
 var pendingWrite = null;
 var pendingVerify = null;
 var jsonpTimer = null;
@@ -106,6 +144,7 @@ function applyModelsCache(d){
   } catch (err) { /* localStorage が使えなくてもページは動く */ }
 }
 function renderAll(){
+  updateOperatorBar();
   var dl = document.getElementById('models');
   dl.innerHTML = '';
   data.models.forEach(function(m){ var o = document.createElement('option'); o.value = m; dl.appendChild(o); });
@@ -164,6 +203,8 @@ function applyLocalWrite(action, row, f){
     for (i = 0; i < data.drafts.length; i++) { if (data.drafts[i].row === row) { r = data.drafts.splice(i, 1)[0]; r.status = '承認待ち'; data.ordered.unshift(r); break; } }
   } else if (action === 'withdraw') {
     for (i = 0; i < data.ordered.length; i++) { if (data.ordered[i].row === row) { r = data.ordered.splice(i, 1)[0]; r.status = '下書き'; data.drafts.unshift(r); break; } }
+  } else if (action === 'approve' && f) {
+    data.ordered.forEach(function(r){ if (r.row === row) { r.status = '承認済み'; r.approvedBy = f.approver || ''; } });
   } else if (action === 'deleteArrived') {
     data.arrived = data.arrived.filter(function(r){ return r.row !== row; });
   } else if (action === 'deleteDraft') {
@@ -246,18 +287,22 @@ function verifyWrite(p){
   if (p.action === 'update') ok = !!(r && r.model === p.expect.model);
   else if (p.action === 'submit') ok = !!(r && r.status === '承認待ち');
   else if (p.action === 'withdraw') ok = !!(r && r.status === '下書き');
+  else if (p.action === 'approve') ok = !!(r && r.status === '承認済み');
   else if (p.action === 'addDraft') ok = data.drafts.length > (p.expect.draftsBefore || 0);
   else if (p.action === 'deleteArrived') ok = !data.arrived.some(function(a){ return a.row === p.row; });
   else if (p.action === 'deleteDraft') ok = data.drafts.length < (p.expect.draftsBefore || 0);
   setMsg(ok ? p.okMsg : '反映されませんでした。もう一度お試しください。', ok ? 'ok' : 'err');
 }
 function saveDraft(row){
+  if(!needOperator()) return;
   var f = readRow(row);
+  if(!String(f.orderer || '').trim() && operator) f.orderer = operator;
   postWrite('update', row, f, '保存しました。', { model: String(f.model || '').trim() });
 }
 // 「＋ 新規注文」：下書き表の末尾に空の入力行を1行だけ出す。
 // 下書きが0件のときもここから入力できる。開いている行があれば増やさず型式欄に移る。
 function addDraftRow(){
+  if(!needOperator()) return;
   if (newDraftOpen) {
     var m = document.querySelector('[data-new="model"]');
     if (m) m.focus();
@@ -277,7 +322,7 @@ function addDraftRow(){
     + '<td><input data-new="maker"></td>'
     + '<td><input data-new="qty" style="width:70px"></td>'
     + '<td><select data-new="unit">' + unitOptions('') + '</select></td>'
-    + '<td><select data-new="orderer">' + ordererOptions('') + '</select></td>'
+    + '<td><select data-new="orderer">' + ordererOptions(operator || '') + '</select></td>'
     + '<td><textarea rows="2" data-new="remark"></textarea></td>'
     + '<td></td>'
     + '<td><button onclick="saveNewDraft()">保存</button></td>';
@@ -286,27 +331,51 @@ function addDraftRow(){
   if (inp) inp.focus();
 }
 function saveNewDraft(){
+  if(!needOperator()) return;
   var f = {};
   document.querySelectorAll('[data-new]').forEach(function(el){ f[el.getAttribute('data-new')] = el.value; });
+  if(!String(f.orderer || '').trim() && operator) f.orderer = operator;
   if (!String(f.model || '').trim()) { setMsg('型式を入れてください。','err'); return; }
   newDraftOpen = false;
   postWrite('addDraft', 0, f, '追加しました。', { draftsBefore: data.drafts.length });
 }
 function submitDraft(row){
+  if(!needOperator()) return;
   if(!confirm('承認待ちにします。よろしいですか？')) return;
   postWrite('submit', row, null, '承認待ちにしました。', {});
 }
 function withdraw(row){
+  if(!needOperator()) return;
   if(!confirm('下書きに戻します。よろしいですか？')) return;
   postWrite('withdraw', row, null, '下書きに戻しました。', {});
+}
+function approve(row){
+  if(!needOperator()) return;
+  var approver = operator;
+  if(!confirm(approver + 'さんが承認します。よろしいですか？')) return;
+  postWrite('approve', row, { approver: approver }, '承認しました。', {});
+}
+function approveCell(r){
+  if(r.status !== '承認待ち') return '';
+  var h = '';
+  if(!operator){
+    h = '<span class="note">作業者を選んでください</span><br>';
+  } else if((data.approvers || []).indexOf(operator) < 0){
+    h = '<span class="note">' + esc(operator) + 'さんは承認者ではありません</span><br>';
+  } else if(operator === r.orderer){
+    h = '<span class="note">自分の注文は承認できません</span><br>';
+  } else {
+    h = '<button onclick="approve(' + r.row + ')">承認する</button><br>';
+  }
+  return h + '<button onclick="withdraw(' + r.row + ')">下書きに戻す</button>';
 }
 function renderOrdered(){
   var el = document.getElementById('ordered');
   if(!data.ordered.length){ el.innerHTML = '<p class="note">注文済みはありません。</p>'; return; }
-  var h = '<table><tr><th>注文No.</th><th>型式</th><th>名称</th><th>メーカー</th><th>数量</th><th>単位</th><th>発注者</th><th>ステータス</th><th>整合性</th><th>備考</th><th></th></tr>';
+  var h = '<table><tr><th>注文No.</th><th>型式</th><th>名称</th><th>メーカー</th><th>数量</th><th>単位</th><th>発注者</th><th>ステータス</th><th>承認した人</th><th>整合性</th><th>備考</th><th></th></tr>';
   data.ordered.forEach(function(r){
-    h += '<tr><td>' + esc(r.no) + '</td><td>' + esc(r.model) + '</td><td>' + esc(r.name) + '</td><td>' + esc(r.maker) + '</td><td>' + esc(r.qty) + '</td><td>' + esc(r.unit) + '</td><td>' + esc(r.orderer) + '</td><td>' + esc(r.status) + '</td><td>' + esc(r.check) + '</td><td>' + esc(r.remark) + '</td><td>'
-      + (r.status === '承認待ち' ? '<button onclick="withdraw(' + r.row + ')">下書きに戻す</button>' : '') + '</td></tr>';
+    h += '<tr><td>' + esc(r.no) + '</td><td>' + esc(r.model) + '</td><td>' + esc(r.name) + '</td><td>' + esc(r.maker) + '</td><td>' + esc(r.qty) + '</td><td>' + esc(r.unit) + '</td><td>' + esc(r.orderer) + '</td><td>' + esc(r.status) + '</td><td>' + esc(r.approvedBy || '') + '</td><td>' + esc(r.check) + '</td><td>' + esc(r.remark) + '</td><td>'
+      + approveCell(r) + '</td></tr>';
   });
   h += '</table>';
   el.innerHTML = h;
@@ -322,10 +391,12 @@ function renderArrived(){
   el.innerHTML = h;
 }
 function deleteArrived(row){
+  if(!needOperator()) return;
   if(!confirm('この入荷済みの注文を削除しますか？')) return;
   postWrite('deleteArrived', row, null, '削除しました。', {});
 }
 function deleteDraft(row){
+  if(!needOperator()) return;
   if(!confirm('この下書きを削除しますか？')) return;
   postWrite('deleteDraft', row, null, '削除しました。', { draftsBefore: data.drafts.length });
 }
