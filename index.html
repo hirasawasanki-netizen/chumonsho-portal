@@ -19,6 +19,24 @@ button{font-size:14px;padding:6px 12px;margin:2px}
 .tab.active{background:#fff;font-weight:bold}
 .tabpage{display:none}
 .tabpage.active{display:block}
+#qr-reader video{max-width:100%}
+#qrBox{border:1px solid #999;padding:8px;margin:8px 0;background:#fafafa}
+/* スマホ表示：表を1件ずつのカードにする。項目名は data-label で出す。 */
+@media (max-width:640px){
+  body{margin:8px}
+  h1{font-size:18px}h2{font-size:16px;margin-top:20px}
+  .tab{padding:10px 8px;font-size:15px}
+  table,tbody,tr,td{display:block;width:100%;box-sizing:border-box}
+  thead{display:none}
+  table{border:none}
+  tr{border:1px solid #999;margin-bottom:12px}
+  th{display:none}
+  td{border:none;border-bottom:1px solid #ddd;padding:8px}
+  td:before{content:attr(data-label);display:block;font-size:12px;color:#555;margin-bottom:2px}
+  td[data-label=""]::before{display:none}
+  input,select,textarea{font-size:16px;padding:8px}
+  button{font-size:16px;padding:10px 14px;margin:4px 2px}
+}
 </style>
 </head>
 <body>
@@ -26,7 +44,7 @@ button{font-size:14px;padding:6px 12px;margin:2px}
 <p id="operatorBar">読み込み中…</p>
 <p><button onclick="loadLists()">更新</button> <span id="msg"></span></p>
 <p><button class="tab active" id="tabbtn-drafts" onclick="showTab('drafts')">下書き</button><button class="tab" id="tabbtn-waiting" onclick="showTab('waiting')">承認待ち</button><button class="tab" id="tabbtn-approved" onclick="showTab('approved')">承認済み</button><button class="tab" id="tabbtn-ordered" onclick="showTab('ordered')">発注済み</button><button class="tab" id="tabbtn-arrived" onclick="showTab('arrived')">入荷済み</button></p>
-<div class="tabpage active" id="tab-drafts"><h2>下書き（修正できます）</h2><p><button onclick="addDraftRow()">＋ 新規注文</button> <button onclick="startQrScan()">QRで読み取る</button></p><div id="qrBox" style="display:none"><div id="qr-reader"></div><p><button onclick="stopQrScan()">やめる</button></p></div><div id="drafts"><p class="note">読み込み中…</p></div></div>
+<div class="tabpage active" id="tab-drafts"><h2>下書き（修正できます）</h2><p><button onclick="addDraftRow()">＋ 新規注文</button> <button onclick="startQrScan()">QRで読み取る</button></p><div id="qrBox" style="display:none"><p class="note">QRコードを枠の中に入れてください。</p><p>カメラ：<select id="qrCameraSelect" style="width:auto"></select></p><div id="qr-reader"></div><p id="qrStatus" class="note"></p><p><button onclick="stopQrScan()">やめる</button></p></div><div id="drafts"><p class="note">読み込み中…</p></div></div>
 <div class="tabpage" id="tab-waiting"><h2>承認待ち（承認できます）</h2><div id="waiting"><p class="note">読み込み中…</p></div></div>
 <div class="tabpage" id="tab-approved"><h2>承認済み</h2><div id="approved"><p class="note">読み込み中…</p></div></div>
 <div class="tabpage" id="tab-ordered"><h2>発注済み</h2><div id="ordered"><p class="note">読み込み中…</p></div></div>
@@ -264,16 +282,16 @@ function renderDrafts(){
   if(!data.drafts.length){ el.innerHTML = '<p class="note">下書きはありません。</p>'; return; }
   var h = draftTableHead();
   data.drafts.forEach(function(r){
-    h += '<tr><td>' + esc(r.no) + '</td>'
-      + '<td><input list="models" data-row="' + r.row + '" data-f="model" value="' + esc(r.model) + '"></td>'
-      + '<td><input data-row="' + r.row + '" data-f="name" value="' + esc(r.name) + '"></td>'
-      + '<td><input data-row="' + r.row + '" data-f="maker" value="' + esc(r.maker) + '"></td>'
-      + '<td><input data-row="' + r.row + '" data-f="qty" value="' + esc(r.qty) + '" style="width:70px"></td>'
-      + '<td><select data-row="' + r.row + '" data-f="unit">' + unitOptions(r.unit) + '</select></td>'
-      + '<td><select data-row="' + r.row + '" data-f="orderer">' + ordererOptions(r.orderer) + '</select></td>'
-      + '<td><textarea rows="2" data-row="' + r.row + '" data-f="remark">' + esc(r.remark) + '</textarea></td>'
-      + '<td>' + esc(r.check) + '</td>'
-      + '<td><button onclick="saveDraft(' + r.row + ')">保存</button><br><button onclick="submitDraft(' + r.row + ')">承認待ちにする</button><br><button onclick="deleteDraft(' + r.row + ')">削除</button></td></tr>';
+    h += '<tr><td data-label="注文No.">' + esc(r.no) + '</td>'
+      + '<td data-label="型式"><input list="models" data-row="' + r.row + '" data-f="model" value="' + esc(r.model) + '"></td>'
+      + '<td data-label="名称"><input data-row="' + r.row + '" data-f="name" value="' + esc(r.name) + '"></td>'
+      + '<td data-label="メーカー"><input data-row="' + r.row + '" data-f="maker" value="' + esc(r.maker) + '"></td>'
+      + '<td data-label="数量"><input data-row="' + r.row + '" data-f="qty" value="' + esc(r.qty) + '" style="width:70px"></td>'
+      + '<td data-label="単位"><select data-row="' + r.row + '" data-f="unit">' + unitOptions(r.unit) + '</select></td>'
+      + '<td data-label="発注者"><select data-row="' + r.row + '" data-f="orderer">' + ordererOptions(r.orderer) + '</select></td>'
+      + '<td data-label="備考"><textarea rows="2" data-row="' + r.row + '" data-f="remark">' + esc(r.remark) + '</textarea></td>'
+      + '<td data-label="整合性">' + esc(r.check) + '</td>'
+      + '<td data-label=""><button onclick="saveDraft(' + r.row + ')">保存</button><br><button onclick="submitDraft(' + r.row + ')">承認待ちにする</button><br><button onclick="deleteDraft(' + r.row + ')">削除</button></td></tr>';
   });
   h += '</table>';
   el.innerHTML = h;
@@ -323,6 +341,13 @@ function verifyWrite(p){
   else if (p.action === 'addDraft') ok = data.drafts.length > (p.expect.draftsBefore || 0);
   else if (p.action === 'deleteArrived') ok = !data.arrived.some(function(a){ return a.row === p.row; });
   else if (p.action === 'deleteDraft') ok = data.drafts.length < (p.expect.draftsBefore || 0);
+  if(!ok && !p.retried){
+    // 1回目の確認が遅れて古い一覧だったときのため、2秒後にもう一度だけ確認する。
+    p.retried = true;
+    setMsg('確認中…','');
+    setTimeout(function(){ pendingVerify = p; loadLists(); }, 2000);
+    return;
+  }
   setMsg(ok ? p.okMsg : '反映されませんでした。もう一度お試しください。', ok ? 'ok' : 'err');
 }
 function saveDraft(row){
@@ -348,59 +373,105 @@ function addDraftRow(){
     table = el.querySelector('table');
   }
   var tr = document.createElement('tr');
-  tr.innerHTML = '<td>（新規）</td>'
-    + '<td><input list="models" data-new="model"></td>'
-    + '<td><input data-new="name"></td>'
-    + '<td><input data-new="maker"></td>'
-    + '<td><input data-new="qty" style="width:70px"></td>'
-    + '<td><select data-new="unit">' + unitOptions('') + '</select></td>'
-    + '<td><select data-new="orderer">' + ordererOptions(operator || '') + '</select></td>'
-    + '<td><textarea rows="2" data-new="remark"></textarea></td>'
-    + '<td></td>'
-    + '<td><button onclick="saveNewDraft()">保存</button></td>';
+  tr.innerHTML = '<td data-label="注文No.">（新規）</td>'
+    + '<td data-label="型式"><input list="models" data-new="model"></td>'
+    + '<td data-label="名称"><input data-new="name"></td>'
+    + '<td data-label="メーカー"><input data-new="maker"></td>'
+    + '<td data-label="数量"><input data-new="qty" style="width:70px"></td>'
+    + '<td data-label="単位"><select data-new="unit">' + unitOptions('') + '</select></td>'
+    + '<td data-label="発注者"><select data-new="orderer">' + ordererOptions(operator || '') + '</select></td>'
+    + '<td data-label="備考"><textarea rows="2" data-new="remark"></textarea></td>'
+    + '<td data-label="整合性"></td>'
+    + '<td data-label=""><button onclick="saveNewDraft()">保存</button></td>';
   table.appendChild(tr);
   var inp = tr.querySelector('[data-new="model"]');
   if (inp) inp.focus();
 }
 
 // QRコードをスマホのカメラで読み取り、型式に入れる（新規注文用）。
-var qrScanner = null;
+// 画面の表示はすべて日本語にする（ライブラリの英語表示は使わない）。
+var qrScanner = null; // Html5Qrcode
+function setQrStatus(t){ var el = document.getElementById('qrStatus'); if(el) el.textContent = t; }
+function qrCameraLabel(c, i, total){
+  var label = (c.label || '');
+  if (/back|rear|environment/i.test(label)) return '背面カメラ';
+  if (/front|user|selfie/i.test(label)) return '前面カメラ';
+  return total > 1 ? 'カメラ' + (i + 1) : 'カメラ';
+}
+function onQrDecoded(decodedText){
+  stopQrScan();
+  var text = (decodedText || '').trim();
+  if(!text) return;
+  if(!newDraftOpen) addDraftRow();
+  var input = document.querySelector('[data-new="model"]');
+  if(!input) return;
+  var parts = text.split('|');
+  if(parts.length === 4){
+    // 型式マスタのQR（型式|名称|メーカー|単位）。4つとも入れる。
+    input.value = parts[0];
+    var nameEl = document.querySelector('[data-new="name"]');
+    var makerEl = document.querySelector('[data-new="maker"]');
+    var unitEl = document.querySelector('[data-new="unit"]');
+    if(nameEl) nameEl.value = parts[1];
+    if(makerEl) makerEl.value = parts[2];
+    if(unitEl) unitEl.value = parts[3];
+  } else {
+    // 型式だけのQR
+    input.value = text;
+  }
+  fillByModel(input);
+  setMsg('QRを読み取りました。数量を入れて保存してください。','ok');
+}
+function startQrCamera(cameraId){
+  var reader = document.getElementById('qr-reader');
+  if(reader) reader.innerHTML = '';
+  if(!qrScanner) qrScanner = new Html5Qrcode('qr-reader');
+  setQrStatus('カメラを起動しています…');
+  qrScanner.start(
+    { deviceId: { exact: cameraId } },
+    { fps: 10, qrbox: { width: 250, height: 250 } },
+    function(decodedText){ onQrDecoded(decodedText); },
+    function(){ /* 読み取り中のエラーは無視する */ }
+  ).then(function(){
+    setQrStatus('QRコードを枠の中に入れてください。');
+  }).catch(function(err){
+    setQrStatus('カメラを開けませんでした。ブラウザのカメラ許可を確認してください。');
+  });
+}
 function startQrScan(){
   if(!needOperator()) return;
+  if(qrScanner) stopQrScan();
   var box = document.getElementById('qrBox');
   if(box) box.style.display = 'block';
-  try {
-    qrScanner = new Html5QrcodeScanner('qr-reader', { fps: 10, qrbox: 250, facingMode: 'environment' });
-    qrScanner.render(function(decodedText){
-      stopQrScan();
-      var text = (decodedText || '').trim();
-      if(!text) return;
-      if(!newDraftOpen) addDraftRow();
-      var input = document.querySelector('[data-new="model"]');
-      if(!input) return;
-      var parts = text.split('|');
-      if(parts.length === 4){
-        // 注文台帳のQR（型式|名称|メーカー|単位）。4つとも入れる。
-        input.value = parts[0];
-        var nameEl = document.querySelector('[data-new="name"]');
-        var makerEl = document.querySelector('[data-new="maker"]');
-        var unitEl = document.querySelector('[data-new="unit"]');
-        if(nameEl) nameEl.value = parts[1];
-        if(makerEl) makerEl.value = parts[2];
-        if(unitEl) unitEl.value = parts[3];
-      } else {
-        // 型式だけのQR
-        input.value = text;
-      }
-      fillByModel(input);
-      setMsg('QRを読み取りました。数量を入れて保存してください。','ok');
+  setQrStatus('カメラの許可を求めています…');
+  if(typeof Html5Qrcode === 'undefined'){ setQrStatus('QRの読み取り部品を読み込めませんでした。通信を確認してからもう一度お試しください。'); return; }
+  Html5Qrcode.getCameras().then(function(cameras){
+    if(!cameras || !cameras.length){ setQrStatus('カメラが見つかりませんでした。'); return; }
+    var sel = document.getElementById('qrCameraSelect');
+    sel.innerHTML = '';
+    var backIdx = 0;
+    cameras.forEach(function(c, i){
+      var o = document.createElement('option');
+      o.value = c.id;
+      o.textContent = qrCameraLabel(c, i, cameras.length);
+      sel.appendChild(o);
+      if(/back|rear|environment/i.test(c.label || '')) backIdx = i;
     });
-  } catch (err) {
-    setMsg('カメラを開けませんでした：' + err.message, 'err');
-  }
+    sel.value = cameras[backIdx].id;
+    sel.onchange = function(){
+      if(qrScanner){ try { qrScanner.stop().then(function(){ startQrCamera(sel.value); }).catch(function(){ startQrCamera(sel.value); }); } catch (err) { startQrCamera(sel.value); } }
+      else startQrCamera(sel.value);
+    };
+    startQrCamera(cameras[backIdx].id);
+  }).catch(function(err){
+    setQrStatus('カメラを開けませんでした。ブラウザのカメラ許可を確認してください。');
+  });
 }
 function stopQrScan(){
-  if(qrScanner){ try { qrScanner.clear(); } catch (err) {} qrScanner = null; }
+  if(qrScanner){
+    var q = qrScanner; qrScanner = null;
+    try { q.stop().then(function(){ try { q.clear(); } catch (e) {} }).catch(function(){}); } catch (err) {}
+  }
   var box = document.getElementById('qrBox');
   if(box) box.style.display = 'none';
 }
@@ -470,7 +541,7 @@ function renderStatusList(id, rows, emptyMsg, cellFn){
   if(!rows.length){ el.innerHTML = '<p class="note">' + emptyMsg + '</p>'; return; }
   var h = '<table><tr><th>注文No.</th><th>型式</th><th>名称</th><th>メーカー</th><th>数量</th><th>単位</th><th>発注者</th><th>ステータス</th><th>承認した人</th><th>整合性</th><th>備考</th><th></th></tr>';
   rows.forEach(function(r){
-    h += '<tr><td>' + esc(r.no) + '</td><td>' + esc(r.model) + '</td><td>' + esc(r.name) + '</td><td>' + esc(r.maker) + '</td><td>' + esc(r.qty) + '</td><td>' + esc(r.unit) + '</td><td>' + esc(r.orderer) + '</td><td>' + esc(r.status) + '</td><td>' + esc(r.approvedBy || '') + '</td><td>' + esc(r.check) + '</td><td>' + esc(r.remark) + '</td><td>'
+    h += '<tr><td data-label="注文No.">' + esc(r.no) + '</td><td data-label="型式">' + esc(r.model) + '</td><td data-label="名称">' + esc(r.name) + '</td><td data-label="メーカー">' + esc(r.maker) + '</td><td data-label="数量">' + esc(r.qty) + '</td><td data-label="単位">' + esc(r.unit) + '</td><td data-label="発注者">' + esc(r.orderer) + '</td><td data-label="ステータス">' + esc(r.status) + '</td><td data-label="承認した人">' + esc(r.approvedBy || '') + '</td><td data-label="整合性">' + esc(r.check) + '</td><td data-label="備考">' + esc(r.remark) + '</td><td data-label="">'
       + (cellFn ? cellFn(r) : '') + '</td></tr>';
   });
   h += '</table>';
@@ -484,7 +555,7 @@ function renderArrived(){
   if(!data.arrived.length){ el.innerHTML = '<p class="note">入荷済みはありません。</p>'; return; }
   var h = '<table><tr><th>注文No.</th><th>型式</th><th>名称</th><th>メーカー</th><th>数量</th><th>単位</th><th>発注者</th><th>入荷日</th><th>備考</th><th></th></tr>';
   data.arrived.forEach(function(r){
-    h += '<tr><td>' + esc(r.no) + '</td><td>' + esc(r.model) + '</td><td>' + esc(r.name) + '</td><td>' + esc(r.maker) + '</td><td>' + esc(r.qty) + '</td><td>' + esc(r.unit) + '</td><td>' + esc(r.orderer) + '</td><td>' + esc(r.arrivedDate) + '</td><td>' + esc(r.remark) + '</td><td><button onclick="deleteArrived(' + r.row + ')">削除</button></td></tr>';
+    h += '<tr><td data-label="注文No.">' + esc(r.no) + '</td><td data-label="型式">' + esc(r.model) + '</td><td data-label="名称">' + esc(r.name) + '</td><td data-label="メーカー">' + esc(r.maker) + '</td><td data-label="数量">' + esc(r.qty) + '</td><td data-label="単位">' + esc(r.unit) + '</td><td data-label="発注者">' + esc(r.orderer) + '</td><td data-label="入荷日">' + esc(r.arrivedDate) + '</td><td data-label="備考">' + esc(r.remark) + '</td><td data-label=""><button onclick="deleteArrived(' + r.row + ')">削除</button></td></tr>';
   });
   h += '</table>';
   el.innerHTML = h;
