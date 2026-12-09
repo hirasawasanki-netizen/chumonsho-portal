@@ -394,8 +394,6 @@ function approveCell(r){
     h = '<span class="note">作業者を選んでください</span><br>';
   } else if((data.approvers || []).indexOf(operator) < 0){
     h = '<span class="note">' + esc(operator) + 'さんは承認者ではありません</span><br>';
-  } else if(operator === r.orderer){
-    h = '<span class="note">自分の注文は承認できません</span><br>';
   } else {
     h = '<button onclick="approve(' + r.row + ')">承認する</button><br>';
   }
