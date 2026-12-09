@@ -319,7 +319,7 @@ function verifyWrite(p){
   else if (p.action === 'withdraw') ok = !!(r && r.status === '下書き');
   else if (p.action === 'approve') ok = !!(r && r.status === '承認済み');
   else if (p.action === 'markOrdered') ok = !!(r && r.status === '発注済み');
-  else if (p.action === 'markArrived') ok = !findRowByNumber(p.row);
+  else if (p.action === 'markArrived') ok = ![].concat(data.drafts || [], data.waiting || [], data.approved || [], data.ordered || []).some(function(x){ return x.row === p.row; });
   else if (p.action === 'addDraft') ok = data.drafts.length > (p.expect.draftsBefore || 0);
   else if (p.action === 'deleteArrived') ok = !data.arrived.some(function(a){ return a.row === p.row; });
   else if (p.action === 'deleteDraft') ok = data.drafts.length < (p.expect.draftsBefore || 0);
