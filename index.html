@@ -373,11 +373,26 @@ function startQrScan(){
     qrScanner = new Html5QrcodeScanner('qr-reader', { fps: 10, qrbox: 250, facingMode: 'environment' });
     qrScanner.render(function(decodedText){
       stopQrScan();
-      var model = (decodedText || '').trim();
-      if(!model) return;
+      var text = (decodedText || '').trim();
+      if(!text) return;
       if(!newDraftOpen) addDraftRow();
       var input = document.querySelector('[data-new="model"]');
-      if(input){ input.value = model; fillByModel(input); }
+      if(!input) return;
+      var parts = text.split('|');
+      if(parts.length === 4){
+        // 注文台帳のQR（型式|名称|メーカー|単位）。4つとも入れる。
+        input.value = parts[0];
+        var nameEl = document.querySelector('[data-new="name"]');
+        var makerEl = document.querySelector('[data-new="maker"]');
+        var unitEl = document.querySelector('[data-new="unit"]');
+        if(nameEl) nameEl.value = parts[1];
+        if(makerEl) makerEl.value = parts[2];
+        if(unitEl) unitEl.value = parts[3];
+      } else {
+        // 型式だけのQR
+        input.value = text;
+      }
+      fillByModel(input);
       setMsg('QRを読み取りました。数量を入れて保存してください。','ok');
     });
   } catch (err) {
