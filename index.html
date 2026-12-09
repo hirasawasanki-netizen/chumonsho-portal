@@ -56,6 +56,13 @@ button{font-size:14px;padding:6px 12px;margin:2px}
 <input type="hidden" name="payload" id="pfPayload">
 </form>
 <iframe name="postFrame" id="postFrame" style="display:none" onload="onPostFrameLoad()"></iframe>
+<div id="confirmBox" style="display:none;position:fixed;left:0;top:0;width:100%;height:100%;background:rgba(0,0,0,0.5);z-index:1000">
+  <div style="background:#fff;margin:30% auto 0;max-width:340px;padding:16px;border:1px solid #999">
+    <p style="font-weight:bold;margin:0 0 8px">注文書</p>
+    <p id="confirmMsg" style="margin:0 0 16px"></p>
+    <p style="margin:0;text-align:right"><button id="confirmYes">はい</button> <button id="confirmNo">いいえ</button></p>
+  </div>
+</div>
 <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 <script>
 const API_URL = 'https://script.google.com/macros/s/AKfycbyFGxaY3dfOkkylQLuE--QSLdW7uwncTEXCThhZG3CFuQbEUqXMXvIVItediBq71dSZgg/exec';
@@ -89,12 +96,13 @@ function setOperator(){
   var sel = document.getElementById('operatorSelect');
   var name = sel ? sel.value : '';
   if(!name){ setMsg('作業者を選んでください。','err'); return; }
-  if(!confirm(name + 'さんで作業をすすめますか？')) return;
-  operator = name;
-  try { sessionStorage.setItem(LS_OPERATOR_KEY, name); } catch (err) {}
-  setMsg('', '');
-  updateOperatorBar();
-  renderAll();
+  confirmDlg(name + 'さんで作業をすすめますか？', function(){
+    operator = name;
+    try { sessionStorage.setItem(LS_OPERATOR_KEY, name); } catch (err) {}
+    setMsg('', '');
+    updateOperatorBar();
+    renderAll();
+  });
 }
 function changeOperator(){
   operator = null;
@@ -105,6 +113,22 @@ function changeOperator(){
 var pendingWrite = null;
 var pendingVerify = null;
 var jsonpTimer = null;
+var confirmCallback = null;
+// 確認のポップアップはブラウザの confirm() ではなく画面内の表示にする。
+// ブラウザの confirm() はタイトルにサイトのアドレスが出るため。
+function confirmDlg(msg, onYes){
+  document.getElementById('confirmMsg').textContent = msg;
+  document.getElementById('confirmBox').style.display = 'block';
+  confirmCallback = onYes;
+}
+document.getElementById('confirmYes').onclick = function(){
+  document.getElementById('confirmBox').style.display = 'none';
+  if(confirmCallback){ var cb = confirmCallback; confirmCallback = null; cb(); }
+};
+document.getElementById('confirmNo').onclick = function(){
+  document.getElementById('confirmBox').style.display = 'none';
+  confirmCallback = null;
+};
 function esc(s){ s = '' + (s===null||s===undefined?'':s); return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
 function setMsg(t, cls){ var m = document.getElementById('msg'); m.textContent = t; m.className = cls; }
 function showTab(name){
@@ -486,19 +510,22 @@ function saveNewDraft(){
 }
 function submitDraft(row){
   if(!needOperator()) return;
-  if(!confirm('承認待ちにします。よろしいですか？')) return;
-  postWrite('submit', row, null, '承認待ちにしました。', {});
+  confirmDlg('承認待ちにします。よろしいですか？', function(){
+    postWrite('submit', row, null, '承認待ちにしました。', {});
+  });
 }
 function withdraw(row){
   if(!needOperator()) return;
-  if(!confirm('下書きに戻します。よろしいですか？')) return;
-  postWrite('withdraw', row, null, '下書きに戻しました。', {});
+  confirmDlg('下書きに戻します。よろしいですか？', function(){
+    postWrite('withdraw', row, null, '下書きに戻しました。', {});
+  });
 }
 function approve(row){
   if(!needOperator()) return;
   var approver = operator;
-  if(!confirm(approver + 'さんが承認します。よろしいですか？')) return;
-  postWrite('approve', row, { approver: approver }, '承認しました。', {});
+  confirmDlg(approver + 'さんが承認します。よろしいですか？', function(){
+    postWrite('approve', row, { approver: approver }, '承認しました。', {});
+  });
 }
 function approveCell(r){
   if(r.status !== '承認待ち') return '';
@@ -528,13 +555,15 @@ function arriveCell(r){
 }
 function markOrdered(row){
   if(!needOperator()) return;
-  if(!confirm('発注済みにします。よろしいですか？')) return;
-  postWrite('markOrdered', row, { operator: operator }, '発注済みにしました。', {});
+  confirmDlg('発注済みにします。よろしいですか？', function(){
+    postWrite('markOrdered', row, { operator: operator }, '発注済みにしました。', {});
+  });
 }
 function markArrived(row){
   if(!needOperator()) return;
-  if(!confirm('入荷済みにします。よろしいですか？')) return;
-  postWrite('markArrived', row, { operator: operator }, '入荷済みにしました。', {});
+  confirmDlg('入荷済みにします。よろしいですか？', function(){
+    postWrite('markArrived', row, { operator: operator }, '入荷済みにしました。', {});
+  });
 }
 function renderStatusList(id, rows, emptyMsg, cellFn){
   var el = document.getElementById(id);
@@ -562,13 +591,15 @@ function renderArrived(){
 }
 function deleteArrived(row){
   if(!needOperator()) return;
-  if(!confirm('この入荷済みの注文を削除しますか？')) return;
-  postWrite('deleteArrived', row, null, '削除しました。', {});
+  confirmDlg('この入荷済みの注文を削除しますか？', function(){
+    postWrite('deleteArrived', row, null, '削除しました。', {});
+  });
 }
 function deleteDraft(row){
   if(!needOperator()) return;
-  if(!confirm('この下書きを削除しますか？')) return;
-  postWrite('deleteDraft', row, null, '削除しました。', { draftsBefore: data.drafts.length });
+  confirmDlg('この下書きを削除しますか？', function(){
+    postWrite('deleteDraft', row, null, '削除しました。', { draftsBefore: data.drafts.length });
+  });
 }
 document.getElementById('postForm').action = API_URL;
 loadCached();
