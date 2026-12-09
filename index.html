@@ -23,12 +23,14 @@ button{font-size:14px;padding:6px 12px;margin:2px}
 </head>
 <body>
 <h1>注文書（承認付き）</h1>
-<p class="note">注文の確認と下書きの修正ができます。型式は文字を入れると候補が出ます。まず作業者を選んでください。作業者の名前で注文・承認を行います。発注・入荷の操作はスプレッドシートで行います。URLを知っている人はだれでも注文を変えられます。社内だけで共有してください。</p>
+<p class="note">注文の確認と下書きの修正ができます。型式は文字を入れると候補が出ます。まず作業者を選んでください。作業者の名前で注文・承認を行います。発注済み・入荷済みにする操作は資材の人だけができます（シートからもできます）。URLを知っている人はだれでも注文を変えられます。社内だけで共有してください。</p>
 <p id="operatorBar">読み込み中…</p>
 <p><button onclick="loadLists()">更新</button> <span id="msg"></span></p>
-<p><button class="tab active" id="tabbtn-drafts" onclick="showTab('drafts')">下書き</button><button class="tab" id="tabbtn-ordered" onclick="showTab('ordered')">注文済み</button><button class="tab" id="tabbtn-arrived" onclick="showTab('arrived')">入荷済み</button></p>
+<p><button class="tab active" id="tabbtn-drafts" onclick="showTab('drafts')">下書き</button><button class="tab" id="tabbtn-waiting" onclick="showTab('waiting')">承認待ち</button><button class="tab" id="tabbtn-approved" onclick="showTab('approved')">承認済み</button><button class="tab" id="tabbtn-ordered" onclick="showTab('ordered')">発注済み</button><button class="tab" id="tabbtn-arrived" onclick="showTab('arrived')">入荷済み</button></p>
 <div class="tabpage active" id="tab-drafts"><h2>下書き（修正できます）</h2><p><button onclick="addDraftRow()">＋ 新規注文</button></p><div id="drafts"><p class="note">読み込み中…</p></div></div>
-<div class="tabpage" id="tab-ordered"><h2>注文済み（承認待ち・承認済み・発注済み）</h2><div id="ordered"><p class="note">読み込み中…</p></div></div>
+<div class="tabpage" id="tab-waiting"><h2>承認待ち（承認できます）</h2><div id="waiting"><p class="note">読み込み中…</p></div></div>
+<div class="tabpage" id="tab-approved"><h2>承認済み</h2><div id="approved"><p class="note">読み込み中…</p></div></div>
+<div class="tabpage" id="tab-ordered"><h2>発注済み</h2><div id="ordered"><p class="note">読み込み中…</p></div></div>
 <div class="tabpage" id="tab-arrived"><h2>入荷済み</h2><div id="arrived"><p class="note">読み込み中…</p></div></div>
 <datalist id="models"></datalist>
 <form id="postForm" method="post" target="postFrame" style="display:none">
@@ -143,12 +145,33 @@ function applyModelsCache(d){
     }
   } catch (err) { /* localStorage が使えなくてもページは動く */ }
 }
+// 古い一覧（注文済みに承認待ち・承認済み・発注済みがまとまっていたもの）が
+// ブラウザに残っているときは、ステータス別に振り分ける。
+function normalizeLists(){
+  if (!data) return;
+  if (data.waiting === undefined && data.ordered) {
+    data.waiting = []; data.approved = [];
+    var rest = [];
+    data.ordered.forEach(function(r){
+      if (r.status === '承認待ち') data.waiting.push(r);
+      else if (r.status === '承認済み') data.approved.push(r);
+      else rest.push(r);
+    });
+    data.ordered = rest;
+  }
+  if (!data.waiting) data.waiting = [];
+  if (!data.approved) data.approved = [];
+  if (!data.ordered) data.ordered = [];
+  if (!data.drafts) data.drafts = [];
+  if (!data.arrived) data.arrived = [];
+}
 function renderAll(){
   updateOperatorBar();
   var dl = document.getElementById('models');
   dl.innerHTML = '';
   data.models.forEach(function(m){ var o = document.createElement('option'); o.value = m; dl.appendChild(o); });
-  renderDrafts(); renderOrdered(); renderArrived();
+  normalizeLists();
+  renderDrafts(); renderWaiting(); renderApproved(); renderOrdered(); renderArrived();
 }
 // 前回読んだ一覧をブラウザに残しておき、開いた直後にまずそれを表示する
 // （サーバーからの読み込みは数秒かかるため）。そのあと loadLists() が新しい一覧で上書きする。
@@ -200,11 +223,18 @@ function applyLocalWrite(action, row, f){
   if (action === 'update' && f) {
     data.drafts.forEach(function(r){ if (r.row === row) { r.name = f.name; r.model = f.model; r.maker = f.maker; r.qty = f.qty; r.unit = f.unit; r.orderer = f.orderer; r.remark = f.remark; } });
   } else if (action === 'submit') {
-    for (i = 0; i < data.drafts.length; i++) { if (data.drafts[i].row === row) { r = data.drafts.splice(i, 1)[0]; r.status = '承認待ち'; data.ordered.unshift(r); break; } }
+    for (i = 0; i < data.drafts.length; i++) { if (data.drafts[i].row === row) { r = data.drafts.splice(i, 1)[0]; r.status = '承認待ち'; data.waiting.unshift(r); break; } }
   } else if (action === 'withdraw') {
-    for (i = 0; i < data.ordered.length; i++) { if (data.ordered[i].row === row) { r = data.ordered.splice(i, 1)[0]; r.status = '下書き'; data.drafts.unshift(r); break; } }
+    for (i = 0; i < data.waiting.length; i++) { if (data.waiting[i].row === row) { r = data.waiting.splice(i, 1)[0]; r.status = '下書き'; data.drafts.unshift(r); break; } }
   } else if (action === 'approve' && f) {
-    data.ordered.forEach(function(r){ if (r.row === row) { r.status = '承認済み'; r.approvedBy = f.approver || ''; } });
+    for (i = 0; i < data.waiting.length; i++) { if (data.waiting[i].row === row) { r = data.waiting.splice(i, 1)[0]; r.status = '承認済み'; r.approvedBy = f.approver || ''; data.approved.unshift(r); break; } }
+  } else if (action === 'markOrdered') {
+    var src = data.approved;
+    for (i = 0; i < src.length; i++) { if (src[i].row === row) { r = src.splice(i, 1)[0]; break; } }
+    if (!r) { src = data.waiting; for (i = 0; i < src.length; i++) { if (src[i].row === row) { r = src.splice(i, 1)[0]; break; } } }
+    if (r) { r.status = '発注済み'; data.ordered.unshift(r); }
+  } else if (action === 'markArrived') {
+    data.ordered = data.ordered.filter(function(x){ return x.row !== row; });
   } else if (action === 'deleteArrived') {
     data.arrived = data.arrived.filter(function(r){ return r.row !== row; });
   } else if (action === 'deleteDraft') {
@@ -273,7 +303,7 @@ function onPostFrameLoad(){
   loadLists();
 }
 function findRowByNumber(row){
-  var lists = [data.drafts, data.ordered, data.arrived];
+  var lists = [data.drafts || [], data.waiting || [], data.approved || [], data.ordered || [], data.arrived || []];
   for (var i = 0; i < lists.length; i++) {
     for (var j = 0; j < lists[i].length; j++) {
       if (lists[i][j].row === row) return lists[i][j];
@@ -288,6 +318,8 @@ function verifyWrite(p){
   else if (p.action === 'submit') ok = !!(r && r.status === '承認待ち');
   else if (p.action === 'withdraw') ok = !!(r && r.status === '下書き');
   else if (p.action === 'approve') ok = !!(r && r.status === '承認済み');
+  else if (p.action === 'markOrdered') ok = !!(r && r.status === '発注済み');
+  else if (p.action === 'markArrived') ok = !findRowByNumber(p.row);
   else if (p.action === 'addDraft') ok = data.drafts.length > (p.expect.draftsBefore || 0);
   else if (p.action === 'deleteArrived') ok = !data.arrived.some(function(a){ return a.row === p.row; });
   else if (p.action === 'deleteDraft') ok = data.drafts.length < (p.expect.draftsBefore || 0);
@@ -367,19 +399,46 @@ function approveCell(r){
   } else {
     h = '<button onclick="approve(' + r.row + ')">承認する</button><br>';
   }
+  // 承認不要（発注者が「可」の人）の承認待ちの行は、資材ならここから発注済みにできる
+  if (r.approver === '承認不要' && operator && (data.shizai || []).indexOf(operator) >= 0) {
+    h += '<button onclick="markOrdered(' + r.row + ')">発注済みにする</button><br>';
+  }
   return h + '<button onclick="withdraw(' + r.row + ')">下書きに戻す</button>';
 }
-function renderOrdered(){
-  var el = document.getElementById('ordered');
-  if(!data.ordered.length){ el.innerHTML = '<p class="note">注文済みはありません。</p>'; return; }
+function orderCell(r){
+  if(!operator) return '<span class="note">作業者を選んでください</span>';
+  if((data.shizai || []).indexOf(operator) < 0) return '<span class="note">資材の人だけが押せます</span>';
+  return '<button onclick="markOrdered(' + r.row + ')">発注済みにする</button>';
+}
+function arriveCell(r){
+  if(!operator) return '<span class="note">作業者を選んでください</span>';
+  if((data.shizai || []).indexOf(operator) < 0) return '<span class="note">資材の人だけが押せます</span>';
+  return '<button onclick="markArrived(' + r.row + ')">入荷済みにする</button>';
+}
+function markOrdered(row){
+  if(!needOperator()) return;
+  if(!confirm('発注済みにします。よろしいですか？')) return;
+  postWrite('markOrdered', row, { operator: operator }, '発注済みにしました。', {});
+}
+function markArrived(row){
+  if(!needOperator()) return;
+  if(!confirm('入荷済みにします。よろしいですか？')) return;
+  postWrite('markArrived', row, { operator: operator }, '入荷済みにしました。', {});
+}
+function renderStatusList(id, rows, emptyMsg, cellFn){
+  var el = document.getElementById(id);
+  if(!rows.length){ el.innerHTML = '<p class="note">' + emptyMsg + '</p>'; return; }
   var h = '<table><tr><th>注文No.</th><th>型式</th><th>名称</th><th>メーカー</th><th>数量</th><th>単位</th><th>発注者</th><th>ステータス</th><th>承認した人</th><th>整合性</th><th>備考</th><th></th></tr>';
-  data.ordered.forEach(function(r){
+  rows.forEach(function(r){
     h += '<tr><td>' + esc(r.no) + '</td><td>' + esc(r.model) + '</td><td>' + esc(r.name) + '</td><td>' + esc(r.maker) + '</td><td>' + esc(r.qty) + '</td><td>' + esc(r.unit) + '</td><td>' + esc(r.orderer) + '</td><td>' + esc(r.status) + '</td><td>' + esc(r.approvedBy || '') + '</td><td>' + esc(r.check) + '</td><td>' + esc(r.remark) + '</td><td>'
-      + approveCell(r) + '</td></tr>';
+      + (cellFn ? cellFn(r) : '') + '</td></tr>';
   });
   h += '</table>';
   el.innerHTML = h;
 }
+function renderWaiting(){ renderStatusList('waiting', data.waiting, '承認待ちはありません。', approveCell); }
+function renderApproved(){ renderStatusList('approved', data.approved, '承認済みはありません。', orderCell); }
+function renderOrdered(){ renderStatusList('ordered', data.ordered, '発注済みはありません。', arriveCell); }
 function renderArrived(){
   var el = document.getElementById('arrived');
   if(!data.arrived.length){ el.innerHTML = '<p class="note">入荷済みはありません。</p>'; return; }
