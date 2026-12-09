@@ -26,7 +26,7 @@ button{font-size:14px;padding:6px 12px;margin:2px}
 <p id="operatorBar">読み込み中…</p>
 <p><button onclick="loadLists()">更新</button> <span id="msg"></span></p>
 <p><button class="tab active" id="tabbtn-drafts" onclick="showTab('drafts')">下書き</button><button class="tab" id="tabbtn-waiting" onclick="showTab('waiting')">承認待ち</button><button class="tab" id="tabbtn-approved" onclick="showTab('approved')">承認済み</button><button class="tab" id="tabbtn-ordered" onclick="showTab('ordered')">発注済み</button><button class="tab" id="tabbtn-arrived" onclick="showTab('arrived')">入荷済み</button></p>
-<div class="tabpage active" id="tab-drafts"><h2>下書き（修正できます）</h2><p><button onclick="addDraftRow()">＋ 新規注文</button></p><div id="drafts"><p class="note">読み込み中…</p></div></div>
+<div class="tabpage active" id="tab-drafts"><h2>下書き（修正できます）</h2><p><button onclick="addDraftRow()">＋ 新規注文</button> <button onclick="startQrScan()">QRで読み取る</button></p><div id="qrBox" style="display:none"><div id="qr-reader"></div><p><button onclick="stopQrScan()">やめる</button></p></div><div id="drafts"><p class="note">読み込み中…</p></div></div>
 <div class="tabpage" id="tab-waiting"><h2>承認待ち（承認できます）</h2><div id="waiting"><p class="note">読み込み中…</p></div></div>
 <div class="tabpage" id="tab-approved"><h2>承認済み</h2><div id="approved"><p class="note">読み込み中…</p></div></div>
 <div class="tabpage" id="tab-ordered"><h2>発注済み</h2><div id="ordered"><p class="note">読み込み中…</p></div></div>
@@ -38,6 +38,7 @@ button{font-size:14px;padding:6px 12px;margin:2px}
 <input type="hidden" name="payload" id="pfPayload">
 </form>
 <iframe name="postFrame" id="postFrame" style="display:none" onload="onPostFrameLoad()"></iframe>
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 <script>
 const API_URL = 'https://script.google.com/macros/s/AKfycbyFGxaY3dfOkkylQLuE--QSLdW7uwncTEXCThhZG3CFuQbEUqXMXvIVItediBq71dSZgg/exec';
 var UNITS = ['個','袋','m','本','巻','枚','台','式','組','箱','kg','L','セット','その他'];
@@ -360,6 +361,33 @@ function addDraftRow(){
   table.appendChild(tr);
   var inp = tr.querySelector('[data-new="model"]');
   if (inp) inp.focus();
+}
+
+// QRコードをスマホのカメラで読み取り、型式に入れる（新規注文用）。
+var qrScanner = null;
+function startQrScan(){
+  if(!needOperator()) return;
+  var box = document.getElementById('qrBox');
+  if(box) box.style.display = 'block';
+  try {
+    qrScanner = new Html5QrcodeScanner('qr-reader', { fps: 10, qrbox: 250, facingMode: 'environment' });
+    qrScanner.render(function(decodedText){
+      stopQrScan();
+      var model = (decodedText || '').trim();
+      if(!model) return;
+      if(!newDraftOpen) addDraftRow();
+      var input = document.querySelector('[data-new="model"]');
+      if(input){ input.value = model; fillByModel(input); }
+      setMsg('QRを読み取りました。数量を入れて保存してください。','ok');
+    });
+  } catch (err) {
+    setMsg('カメラを開けませんでした：' + err.message, 'err');
+  }
+}
+function stopQrScan(){
+  if(qrScanner){ try { qrScanner.clear(); } catch (err) {} qrScanner = null; }
+  var box = document.getElementById('qrBox');
+  if(box) box.style.display = 'none';
 }
 function saveNewDraft(){
   if(!needOperator()) return;
