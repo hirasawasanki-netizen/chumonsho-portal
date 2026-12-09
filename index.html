@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>注文書（承認付き）</title>
+<title>注文書</title>
 <style>
 body{font-family:sans-serif;margin:16px;color:#222}
 h1{font-size:20px}h2{font-size:17px;margin-top:28px}
@@ -22,8 +22,7 @@ button{font-size:14px;padding:6px 12px;margin:2px}
 </style>
 </head>
 <body>
-<h1>注文書（承認付き）</h1>
-<p class="note">注文の確認と下書きの修正ができます。型式は文字を入れると候補が出ます。まず作業者を選んでください。作業者の名前で注文・承認を行います。発注済み・入荷済みにする操作は資材の人だけができます（シートからもできます）。URLを知っている人はだれでも注文を変えられます。社内だけで共有してください。</p>
+<h1>注文書</h1>
 <p id="operatorBar">読み込み中…</p>
 <p><button onclick="loadLists()">更新</button> <span id="msg"></span></p>
 <p><button class="tab active" id="tabbtn-drafts" onclick="showTab('drafts')">下書き</button><button class="tab" id="tabbtn-waiting" onclick="showTab('waiting')">承認待ち</button><button class="tab" id="tabbtn-approved" onclick="showTab('approved')">承認済み</button><button class="tab" id="tabbtn-ordered" onclick="showTab('ordered')">発注済み</button><button class="tab" id="tabbtn-arrived" onclick="showTab('arrived')">入荷済み</button></p>
