@@ -301,7 +301,7 @@ function applyLocalWrite(action, row, f){
   if (!data) return;
   var i, r;
   if (action === 'update' && f) {
-    data.drafts.forEach(function(r){ if (r.row === row) { r.name = f.name; r.model = f.model; r.maker = f.maker; r.qty = f.qty; r.unit = f.unit; r.orderer = f.orderer; r.remark = f.remark; } });
+    data.drafts.forEach(function(r){ if (r.row === row) { r.name = f.name; r.model = f.model; r.maker = f.maker; r.qty = f.qty; r.unit = f.unit; r.orderer = f.orderer; r.remark = f.remark; r.wish = f.wish; } });
   } else if (action === 'submit') {
     for (i = 0; i < data.drafts.length; i++) { if (data.drafts[i].row === row) { r = data.drafts.splice(i, 1)[0]; r.status = '承認待ち'; data.waiting.unshift(r); break; } }
   } else if (action === 'withdraw') {
@@ -317,10 +317,12 @@ function applyLocalWrite(action, row, f){
     data.ordered = data.ordered.filter(function(x){ return x.row !== row; });
   } else if (action === 'deleteArrived') {
     data.arrived = data.arrived.filter(function(r){ return r.row !== row; });
+  } else if (action === 'setEta' && f) {
+    data.ordered.concat(data.approved).forEach(function(r){ if (r.row === row) r.eta = f.eta ? f.eta.replace(/-/g, '/') : ''; });
   } else if (action === 'deleteDraft') {
     data.drafts = data.drafts.filter(function(r){ return r.row !== row; });
   } else if (action === 'addDraft' && f) {
-    data.drafts.unshift({ row: 0, no: '（新規）', date: '', name: f.name || '', model: f.model || '', maker: f.maker || '', qty: f.qty || '', unit: f.unit || '', orderer: f.orderer || '', remark: f.remark || '', approver: '', status: '下書き', approvedAt: '', eta: '', arrived: false, check: '', arrivedDate: '' });
+    data.drafts.unshift({ row: 0, no: '（新規）', date: '', name: f.name || '', model: f.model || '', maker: f.maker || '', qty: f.qty || '', unit: f.unit || '', orderer: f.orderer || '', remark: f.remark || '', approver: '', status: '下書き', approvedAt: '', eta: '', arrived: false, check: '', arrivedDate: '', wish: f.wish || '' });
   }
   renderAll();
 }
@@ -336,7 +338,7 @@ function ordererOptions(cur){
 }
 var newDraftOpen = false;
 function draftTableHead(){
-  return '<table><colgroup><col style="width:90px"><col style="width:170px"><col style="width:130px"><col style="width:110px"><col style="width:70px"><col style="width:70px"><col style="width:95px"><col style="width:260px"><col style="width:90px"><col style="width:110px"></colgroup><tr><th>注文No.</th><th>型式</th><th>名称</th><th>メーカー</th><th>数量</th><th>単位</th><th>発注者</th><th>備考</th><th>整合性</th><th></th></tr>';
+  return '<table><colgroup><col style="width:90px"><col style="width:170px"><col style="width:130px"><col style="width:110px"><col style="width:70px"><col style="width:70px"><col style="width:95px"><col style="width:200px"><col style="width:110px"><col style="width:90px"><col style="width:110px"></colgroup><tr><th>注文No.</th><th>型式</th><th>名称</th><th>メーカー</th><th>数量</th><th>単位</th><th>発注者</th><th>備考</th><th>希望納期</th><th>整合性</th><th></th></tr>';
 }
 function renderDrafts(){
   newDraftOpen = false;
@@ -352,6 +354,7 @@ function renderDrafts(){
       + '<td data-label="単位"><select data-row="' + r.row + '" data-f="unit">' + unitOptions(r.unit) + '</select></td>'
       + '<td data-label="発注者"><select data-row="' + r.row + '" data-f="orderer">' + ordererOptions(r.orderer) + '</select></td>'
       + '<td data-label="備考"><textarea rows="2" data-row="' + r.row + '" data-f="remark">' + esc(r.remark) + '</textarea></td>'
+      + '<td data-label="希望納期"><input data-row="' + r.row + '" data-f="wish" value="' + esc(r.wish || '') + '" placeholder="例：12/25、最短"></td>'
       + '<td data-label="整合性">' + esc(r.check) + '</td>'
       + '<td data-label=""><button onclick="saveDraft(' + r.row + ')">保存</button><br><button onclick="submitDraft(' + r.row + ')">承認待ちにする</button><br><button onclick="deleteDraft(' + r.row + ')">削除</button></td></tr>';
   });
@@ -406,6 +409,7 @@ function verifyWrite(p){
   else if (p.action === 'addDraft') ok = data.drafts.length > (p.expect.draftsBefore || 0);
   else if (p.action === 'deleteArrived') ok = !data.arrived.some(function(a){ return a.row === p.row; });
   else if (p.action === 'deleteDraft') ok = data.drafts.length < (p.expect.draftsBefore || 0);
+  else if (p.action === 'setEta') ok = !!(r && (r.eta || '') === (p.expect.eta ? p.expect.eta.replace(/-/g, '/') : ''));
   if(!ok && !p.retried){
     // 1回目の確認が遅れて古い一覧だったときのため、2秒後にもう一度だけ確認する。
     p.retried = true;
@@ -479,6 +483,7 @@ function addDraftRow(){
     + '<td data-label="単位"><select data-new="unit">' + unitOptions('') + '</select></td>'
     + '<td data-label="発注者"><select data-new="orderer">' + ordererOptions(operator || '') + '</select></td>'
     + '<td data-label="備考"><textarea rows="2" data-new="remark"></textarea></td>'
+    + '<td data-label="希望納期"><input data-new="wish" placeholder="例：12/25、最短"></td>'
     + '<td data-label="整合性"></td>'
     + '<td data-label=""><button onclick="saveNewDraft()">保存</button></td>';
   table.appendChild(tr);
@@ -650,12 +655,28 @@ function markArrived(row){
     postWrite('markArrived', row, { operator: operator }, '入荷済みにしました。', {});
   });
 }
-function renderStatusList(id, rows, emptyMsg, cellFn){
+function etaCell(r){
+  // 入荷予定日。資材の人は日付を選んで変更できる
+  var v = r.eta ? String(r.eta).replace(/\//g, '-') : '';
+  if (operator && (data.shizai || []).indexOf(operator) >= 0) {
+    return '<input type="date" data-eta="' + r.row + '" value="' + esc(v) + '"><br><button onclick="saveEta(' + r.row + ')">入荷予定日を保存</button>';
+  }
+  return esc(r.eta || '');
+}
+function saveEta(row){
+  if(!needOperator()) return;
+  var input = document.querySelector('[data-eta="' + row + '"]');
+  var eta = input ? input.value : '';
+  postWrite('setEta', row, { eta: eta, operator: operator }, '入荷予定日を保存しました。', { eta: eta });
+}
+function renderStatusList(id, rows, emptyMsg, cellFn, showEta){
   var el = document.getElementById(id);
   if(!rows.length){ el.innerHTML = '<p class="note">' + emptyMsg + '</p>'; return; }
-  var h = '<table><tr><th>注文No.</th><th>型式</th><th>名称</th><th>メーカー</th><th>数量</th><th>単位</th><th>発注者</th><th>ステータス</th><th>承認した人</th><th>整合性</th><th>備考</th><th></th></tr>';
+  var h = '<table><tr><th>注文No.</th><th>型式</th><th>名称</th><th>メーカー</th><th>数量</th><th>単位</th><th>発注者</th><th>ステータス</th><th>承認した人</th><th>希望納期</th>' + (showEta ? '<th>入荷予定日</th>' : '') + '<th>整合性</th><th>備考</th><th></th></tr>';
   rows.forEach(function(r){
-    h += '<tr><td data-label="注文No.">' + esc(r.no) + '</td><td data-label="型式">' + esc(r.model) + '</td><td data-label="名称">' + esc(r.name) + '</td><td data-label="メーカー">' + esc(r.maker) + '</td><td data-label="数量">' + esc(r.qty) + '</td><td data-label="単位">' + esc(r.unit) + '</td><td data-label="発注者">' + esc(r.orderer) + '</td><td data-label="ステータス">' + esc(r.status) + '</td><td data-label="承認した人">' + esc(r.approvedBy || '') + '</td><td data-label="整合性">' + esc(r.check) + '</td><td data-label="備考">' + esc(r.remark) + '</td><td data-label="">'
+    h += '<tr><td data-label="注文No.">' + esc(r.no) + '</td><td data-label="型式">' + esc(r.model) + '</td><td data-label="名称">' + esc(r.name) + '</td><td data-label="メーカー">' + esc(r.maker) + '</td><td data-label="数量">' + esc(r.qty) + '</td><td data-label="単位">' + esc(r.unit) + '</td><td data-label="発注者">' + esc(r.orderer) + '</td><td data-label="ステータス">' + esc(r.status) + '</td><td data-label="承認した人">' + esc(r.approvedBy || '') + '</td><td data-label="希望納期">' + esc(r.wish || '') + '</td>'
+      + (showEta ? '<td data-label="入荷予定日">' + etaCell(r) + '</td>' : '')
+      + '<td data-label="整合性">' + esc(r.check) + '</td><td data-label="備考">' + esc(r.remark) + '</td><td data-label="">'
       + (cellFn ? cellFn(r) : '') + '</td></tr>';
   });
   h += '</table>';
@@ -663,7 +684,7 @@ function renderStatusList(id, rows, emptyMsg, cellFn){
 }
 function renderWaiting(){ renderStatusList('waiting', data.waiting, '承認待ちはありません。', approveCell); }
 function renderApproved(){ renderStatusList('approved', data.approved, '承認済みはありません。', orderCell); }
-function renderOrdered(){ renderStatusList('ordered', data.ordered, '発注済みはありません。', arriveCell); }
+function renderOrdered(){ renderStatusList('ordered', data.ordered, '発注済みはありません。', arriveCell, true); }
 function renderArrived(){
   var el = document.getElementById('arrived');
   // 入荷後1か月を過ぎたものは表示しない（データはスプレッドシートに残る）
