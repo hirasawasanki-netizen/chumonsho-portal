@@ -340,6 +340,43 @@ var newDraftOpen = false;
 function draftTableHead(){
   return '<table><colgroup><col style="width:90px"><col style="width:170px"><col style="width:130px"><col style="width:110px"><col style="width:70px"><col style="width:70px"><col style="width:95px"><col style="width:200px"><col style="width:110px"><col style="width:90px"><col style="width:110px"></colgroup><tr><th>注文No.</th><th>型式</th><th>名称</th><th>メーカー</th><th>数量</th><th>単位</th><th>発注者</th><th>備考</th><th>希望納期</th><th>整合性</th><th></th></tr>';
 }
+// 希望納期の入力欄。カレンダーで日付を選ぶか、「最短」ボタンを押す。
+// 値は隠し欄（data-f="wish"）に入り、保存時にそのまま送られる。
+function wishCell(row, wish, isNew){
+  var w = String(wish || '');
+  var dateVal = '';
+  var m = w.match(/^(\d{4})[\/-](\d{1,2})[\/-](\d{1,2})$/);
+  if (m) dateVal = m[1] + '-' + ('0' + m[2]).slice(-2) + '-' + ('0' + m[3]).slice(-2);
+  var label = (!m && w) ? w : '';
+  var key = isNew ? 'new' : row;
+  var hidden = isNew
+    ? '<input type="hidden" data-new="wish" value="' + esc(w) + '">'
+    : '<input type="hidden" data-row="' + row + '" data-f="wish" value="' + esc(w) + '">';
+  return '<input type="date" data-wish-date="' + key + '" value="' + dateVal + '" onchange="wishDateChanged(\'' + key + '\')">'
+    + ' <button type="button" onclick="wishShortest(\'' + key + '\')">最短</button>'
+    + ' <span data-wish-label="' + key + '">' + esc(label) + '</span>'
+    + hidden;
+}
+function wishHidden(key){
+  return key === 'new'
+    ? document.querySelector('[data-new="wish"]')
+    : document.querySelector('[data-row="' + key + '"][data-f="wish"]');
+}
+function wishDateChanged(key){
+  var dateEl = document.querySelector('[data-wish-date="' + key + '"]');
+  var hidden = wishHidden(key);
+  var label = document.querySelector('[data-wish-label="' + key + '"]');
+  if (hidden) hidden.value = dateEl && dateEl.value ? dateEl.value.replace(/-/g, '/') : '';
+  if (label) label.textContent = '';
+}
+function wishShortest(key){
+  var dateEl = document.querySelector('[data-wish-date="' + key + '"]');
+  var hidden = wishHidden(key);
+  var label = document.querySelector('[data-wish-label="' + key + '"]');
+  if (dateEl) dateEl.value = '';
+  if (hidden) hidden.value = '最短';
+  if (label) label.textContent = '最短';
+}
 function renderDrafts(){
   newDraftOpen = false;
   var el = document.getElementById('drafts');
@@ -354,7 +391,7 @@ function renderDrafts(){
       + '<td data-label="単位"><select data-row="' + r.row + '" data-f="unit">' + unitOptions(r.unit) + '</select></td>'
       + '<td data-label="発注者"><select data-row="' + r.row + '" data-f="orderer">' + ordererOptions(r.orderer) + '</select></td>'
       + '<td data-label="備考"><textarea rows="2" data-row="' + r.row + '" data-f="remark">' + esc(r.remark) + '</textarea></td>'
-      + '<td data-label="希望納期"><input data-row="' + r.row + '" data-f="wish" value="' + esc(r.wish || '') + '" placeholder="例：12/25、最短"></td>'
+      + '<td data-label="希望納期">' + wishCell(r.row, r.wish, false) + '</td>'
       + '<td data-label="整合性">' + esc(r.check) + '</td>'
       + '<td data-label=""><button onclick="saveDraft(' + r.row + ')">保存</button><br><button onclick="submitDraft(' + r.row + ')">承認待ちにする</button><br><button onclick="deleteDraft(' + r.row + ')">削除</button></td></tr>';
   });
@@ -483,7 +520,7 @@ function addDraftRow(){
     + '<td data-label="単位"><select data-new="unit">' + unitOptions('') + '</select></td>'
     + '<td data-label="発注者"><select data-new="orderer">' + ordererOptions(operator || '') + '</select></td>'
     + '<td data-label="備考"><textarea rows="2" data-new="remark"></textarea></td>'
-    + '<td data-label="希望納期"><input data-new="wish" placeholder="例：12/25、最短"></td>'
+    + '<td data-label="希望納期">' + wishCell(0, '', true) + '</td>'
     + '<td data-label="整合性"></td>'
     + '<td data-label=""><button onclick="saveNewDraft()">保存</button></td>';
   table.appendChild(tr);
