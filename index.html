@@ -637,6 +637,10 @@ function submitDraft(row){
     setMsg('数量が入っていないか0以下です。数量を入れて保存してから承認待ちにしてください。','err');
     return;
   }
+  if (cur && !String(cur.wish || '').trim()) {
+    setMsg('希望納期が入っていません。日付か「最短」を入れて保存してから承認待ちにしてください。','err');
+    return;
+  }
   confirmDlg('承認待ちにします。よろしいですか？', function(){
     postWrite('submit', row, null, '承認待ちにしました。', {});
   });
