@@ -738,9 +738,9 @@ function renderArrived(){
   });
   if(!rows.length){ el.innerHTML = '<p class="note">入荷済みはありません。（入荷後1か月以内のものだけ表示しています）</p>'; return; }
   var h = '<p class="note">入荷後1か月以内のものだけ表示しています。それより前のものはスプレッドシートの「入荷済みリスト」で見られます。</p>'
-    + '<table><tr><th>注文No.</th><th>型式</th><th>名称</th><th>メーカー</th><th>数量</th><th>単位</th><th>発注者</th><th>入荷日</th><th>備考</th><th></th></tr>';
+    + '<table><tr><th>注文No.</th><th>型式</th><th>名称</th><th>メーカー</th><th>数量</th><th>単位</th><th>発注者</th><th>入荷日</th><th>備考</th></tr>';
   rows.forEach(function(r){
-    h += '<tr><td data-label="注文No.">' + esc(r.no) + '</td><td data-label="型式">' + esc(r.model) + '</td><td data-label="名称">' + esc(r.name) + '</td><td data-label="メーカー">' + esc(r.maker) + '</td><td data-label="数量">' + esc(r.qty) + '</td><td data-label="単位">' + esc(r.unit) + '</td><td data-label="発注者">' + esc(r.orderer) + '</td><td data-label="入荷日">' + esc(r.arrivedDate) + '</td><td data-label="備考">' + esc(r.remark) + '</td><td data-label=""><button onclick="deleteArrived(' + r.row + ')">削除</button></td></tr>';
+    h += '<tr><td data-label="注文No.">' + esc(r.no) + '</td><td data-label="型式">' + esc(r.model) + '</td><td data-label="名称">' + esc(r.name) + '</td><td data-label="メーカー">' + esc(r.maker) + '</td><td data-label="数量">' + esc(r.qty) + '</td><td data-label="単位">' + esc(r.unit) + '</td><td data-label="発注者">' + esc(r.orderer) + '</td><td data-label="入荷日">' + esc(r.arrivedDate) + '</td><td data-label="備考">' + esc(r.remark) + '</td></tr>';
   });
   h += '</table>';
   el.innerHTML = h;
