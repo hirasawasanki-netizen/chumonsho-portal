@@ -340,7 +340,7 @@ var newDraftOpen = false;
 function draftTableHead(){
   return '<table><colgroup><col style="width:90px"><col style="width:170px"><col style="width:130px"><col style="width:110px"><col style="width:70px"><col style="width:70px"><col style="width:95px"><col style="width:200px"><col style="width:110px"><col style="width:90px"><col style="width:110px"></colgroup><tr><th>注文No.</th><th>型式</th><th>名称</th><th>メーカー</th><th>数量</th><th>単位</th><th>発注者</th><th>備考</th><th>希望納期</th><th>整合性</th><th></th></tr>';
 }
-// 希望納期の入力欄。カレンダーで日付を選ぶか、「最短」ボタンを押す。
+// 希望納期の入力欄。カレンダーで日付を選ぶ（「最短」は廃止。受け取る人によって日付の解釈が違うため）。
 // 値は隠し欄（data-f="wish"）に入り、保存時にそのまま送られる。
 function wishCell(row, wish, isNew){
   var w = String(wish || '');
@@ -353,7 +353,6 @@ function wishCell(row, wish, isNew){
     ? '<input type="hidden" data-new="wish" value="' + esc(w) + '">'
     : '<input type="hidden" data-row="' + row + '" data-f="wish" value="' + esc(w) + '">';
   return '<input type="date" data-wish-date="' + key + '" value="' + dateVal + '" onchange="wishDateChanged(\'' + key + '\')">'
-    + ' <button type="button" onclick="wishShortest(\'' + key + '\')">最短</button>'
     + ' <span data-wish-label="' + key + '">' + esc(label) + '</span>'
     + hidden;
 }
@@ -368,14 +367,6 @@ function wishDateChanged(key){
   var label = document.querySelector('[data-wish-label="' + key + '"]');
   if (hidden) hidden.value = dateEl && dateEl.value ? dateEl.value.replace(/-/g, '/') : '';
   if (label) label.textContent = '';
-}
-function wishShortest(key){
-  var dateEl = document.querySelector('[data-wish-date="' + key + '"]');
-  var hidden = wishHidden(key);
-  var label = document.querySelector('[data-wish-label="' + key + '"]');
-  if (dateEl) dateEl.value = '';
-  if (hidden) hidden.value = '最短';
-  if (label) label.textContent = '最短';
 }
 function renderDrafts(){
   newDraftOpen = false;
@@ -637,8 +628,8 @@ function submitDraft(row){
     setMsg('数量が入っていないか0以下です。数量を入れて保存してから承認待ちにしてください。','err');
     return;
   }
-  if (cur && !String(cur.wish || '').trim()) {
-    setMsg('希望納期が入っていません。日付か「最短」を入れて保存してから承認待ちにしてください。','err');
+  if (cur && !/^\d{4}[\/-]\d{1,2}[\/-]\d{1,2}$/.test(String(cur.wish || '').trim())) {
+    setMsg('希望納期の日付が入っていません。日付を入れて保存してから承認待ちにしてください。','err');
     return;
   }
   confirmDlg('承認待ちにします。よろしいですか？', function(){
